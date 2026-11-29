@@ -1936,6 +1936,7 @@ See [BACKPACK_AND_ITEMS.md](./BACKPACK_AND_ITEMS.md#pet-feed-detail).
 - **Wash** — headless bath loop: `PetBathinghBegin` → `PetBathingRoundStart` per round driven by `PetBathClickResultClientEvent` / `PetBathRoundEndClientEvent`; no `PetBathPanel`.
 - Pre-checks mirror the game's interact gates: hungry (fullness 0), dog energy (`vitality < TableDogThemes.teaseVitalityPointDecrease`); server rejections map to row messages ("already clean", "no stamina", "only at home", …).
 - **Train until all learned (+energy food)** toggle: with it on, Play runs a loop — repeat headless sessions until every unlocked action is learned; when the pet is hungry/out of energy it auto-feeds the ENERGY item (the feed "hobby tool": `TableDogfooditem.isHobbyTool` / `TableCatfooditem.catHobbyTool` — Energy Dog Food / Energy Fish Jerky) via `BeginFeed`'s `HobbyToolNetId` slot, then continues. Stops when done, when energy food runs out, after 3 fruitless feeds/failed sessions, or via the row `Stop`.
+- **Keep training while energy food remains** (session-only, directly under that toggle): Play arms the same loop while this checkbox is on, even when "Train until all learned" is off. The loop keeps starting headless sessions until the energy-snack scan finds none left in the backpack or warehouse. Turning the checkbox off lets the current headless session run to its server end and then stops the loop without starting another.
 - One headless session at a time; the active pet's row shows `Stop`. `PetTeaseBeginResultEvent` is suppressed during dog sessions so `TrackingDogPlay` never opens the result panel.
 
 ---
@@ -1952,8 +1953,8 @@ See [BACKPACK_AND_ITEMS.md](./BACKPACK_AND_ITEMS.md#pet-feed-detail).
   the game clock. Tasks loaded for that window also stay up when their own `DuringPeriod` is still open:
   loot bushes (`CollectItem` joined to the gather prefab stem, puzzle `_dynamicBushType == 4` dropped)
   and the hollow-tree shape (`treehole` / `perch` plus a task description that mentions 空心 or 翻找).
-  When the window ends the row disappears and Aura Farm stops treating it as a bush. Rows start
-  unchecked each session — category toggles are not persisted (same as mushrooms / berries).
+  When the window ends the row disappears and Aura Farm stops treating it as a bush. Enabled rows
+  are saved in `RadarConfigData.eventGatherRadarEnabledIds` and restored on launch.
   Honey Mushroom and Hollow Tree keep those English labels so foraging filters still match them.
   Implementation: `HeartopiaComplete.EventGatherProvider.cs`.
 - **Misc → Dog Poop** — pet droppings (Entity 7100). Not a prefab scan: markers come from the
@@ -1968,14 +1969,14 @@ See [BACKPACK_AND_ITEMS.md](./BACKPACK_AND_ITEMS.md#pet-feed-detail).
   `NativeDetour` drops the marker as soon as the server removes the entity (no extra
   EventCenter hook for despawn). Markers are keyed by netId (`RepairKitMarker_<netId>`).
   ESP label **Repair Kit** (code RK, cyan); on the game map each kit is a **Furniture**-route
-  track with that kit's **staticId** (NormalItem icon). **Session-only** toggle (like other
-  Misc categories — not saved to `RadarConfigData`). **Stream-limited** — only kits loaded
+  track with that kit's **staticId** (NormalItem icon). Saved in `RadarConfigData.showRepairKitRadar`.
+  **Stream-limited** — only kits loaded
   around the player appear. Source: `RepairKitRadarFeature.cs`.
 - **Misc → Repair Kit Aura** (`showRepairKitAuraRadius`) — world **`LineRenderer`** ground ring
   at **r = 5 m** (matches in-game **Tool Restore** buff range, ids **701–706** /
   `BuffConfig.range`). Independent of radar **Markers** and of the resource-farm **Ground
   Ring**; can stay on without **Repair Kits** (the snapshot scan still runs while either
-  toggle is on). Session-only. Source: `RepairKitRadarFeature.cs`.
+  toggle is on). Saved in `RadarConfigData.showRepairKitAuraRadius`. Source: `RepairKitRadarFeature.cs`.
 - **Daily** group — **Oak-Oak** and **Flawless Fluorite**, the two daily-roaming advanced
   collectables (their own group: single objects that move every game day at 06:00, not a resource
   family). The server picks the spot and the client has no data that predicts it, so they are found
@@ -1992,7 +1993,8 @@ See [BACKPACK_AND_ITEMS.md](./BACKPACK_AND_ITEMS.md#pet-feed-detail).
   (Map atlas): on the game map a `TrackType.Animal` (23) track draws it natively (big map via the
   `IsSameType` widening), and the ESP tag (code GA, pink) crops it out of the loaded `SpriteAtlas`
   (`TryGetRadarIconFromSpriteAtlas`). Only animals streamed in around the player can be seen.
-- Toggle per category; select all / clear all.
+- Toggle per category; select all / clear all. Main-tab category checkboxes (all `show*Radar` flags)
+  persist in `RadarConfigData` through the same debounced save as Settings / Filter.
 - **Filter** sub-tab — icon grids of known insects and birds. An empty selection shows and
   collects every species. A selection is an allow-list: Radar markers for that category, and
   Insect Farm / Bird Farm (including Combined Farm), keep only those species. A pendant prefab
@@ -2013,6 +2015,13 @@ See [BACKPACK_AND_ITEMS.md](./BACKPACK_AND_ITEMS.md#pet-feed-detail).
   Hidden book ids 51305, 51406, 51503 and 63001 are excluded from the quick sets. A predicate
   that matches nothing is stored as the sentinel id 1 in the existing list, so the allow-list
   stays restrictive and the summary shows `0 selected`.
+  **Under 5 Stars** and **Not Catching Master** / **Not Photo Master** stay live after a click:
+  each pictorial change triggers a full re-sync of that tab's allow-list (adds and removes species)
+  until the user hits Clear, **Unopened**, or toggles an individual species card — those actions
+  drop live mode. The active mode is persisted in `RadarConfigData` and resumes on restart without
+  another click; the matching quick button stays lit. **Unopened** remains one-shot (no live mode).
+  An empty live re-sync keeps the sentinel id 1 and `0 selected`. Main-tab Insect/Bird radar
+  toggles are never auto-cleared by live mode.
   Species whose **spawn window is currently closed** do not appear in the grid: the calendar
   month mask (`appearMonth`) and the festival window — read as the game's own verdict
   (`PictorialBase` season type: not-open / past / resurface-weeks via the encyclopedia unlock
@@ -2171,6 +2180,13 @@ on the Daily Claims card, **Claim All Daily**, and **Auto-Claim Rewards**. The c
 and bit `index` of `PictureStatusBits` is clear. Piece count is the `TablePuzzlePiecess` row count for that
 activity. The reward line is `ReceiveReward`, sent for `WaitClaim` nodes after the uncovers; auto-claim
 re-arms the sign-in sweep on `PuzzleCheckinChangedEvent` so those nodes are taken once the server writes them.
+
+**Friendship Fire** (Little Pony Harmony Restored panel `ActivityLittlePonyFriendShipFlamePanel`,
+activity 1154): commission + duo gift boxes on **Claim All Daily** and **Auto-Claim Rewards**. The panel
+sends `ClaimFriendshipFireCommissionRewardNetworkCommand{ActivityId, IsDuoActionReward}`; auto-claim
+arms on `DataUpdated`/`DataCreated` of `FriendshipFireActivityComponent` and walks lit
+`RedPointEnum.ChildActivity` nodes whose id is in `TableFriendshipFireConfigs`. Contribution milestones
+on the bottom bar stay on the normal `ReceiveReward` / WaitClaim activity sweep.
 
 Details and troubleshooting: [BACKPACK_AND_ITEMS.md](./BACKPACK_AND_ITEMS.md#daily-quests-detail).
 
