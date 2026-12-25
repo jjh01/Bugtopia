@@ -7,6 +7,8 @@ build, its own release assets. The mod does not know it exists.
 - Source: `launcher/`
 - Build: `launcher/build-launchers.ps1`
 - Publish only: `ci/publish-launcher.ps1`
+- GitHub release kit: `ci/build-github-release.ps1`
+- GitHub release upload: `ci/publish-github-release.ps1`
 - Related: [BUILD_AND_RUN.md](BUILD_AND_RUN.md) for the mod's own build
 
 ---
@@ -57,8 +59,10 @@ One job, each step skipped when its result is already on disk:
 2. **Adopt or clear what is already installed.** A doorstop-style BepInEx install or a MelonLoader
    one boots from inside `il2cpp_init`, before the injection, and the bootstrap will not start a
    second runtime in one process — so an existing install replaces this launcher rather than
-   coexisting with it. A BepInEx tree is *moved* into storage, interop and all; MelonLoader is
-   removed. Never without a modal yes.
+   coexisting with it. A BepInEx tree is *moved* into an empty storage tree, interop and all.
+   When storage already holds that tree, the install is *copied* in and files already there stay,
+   so a prepared plugin is not replaced and a missing `unity-libs` or `interop` still arrives.
+   MelonLoader is removed. Never without a modal yes.
 3. **Fetch BepInEx** (online build) or use the archive the user chose (offline build).
 4. **Lay out the storage tree** — see §5. After that, the files the launcher carries — the
    bootstrap, the generator shim and, in the offline build, the mod — are rewritten only when a
@@ -119,7 +123,7 @@ One job, each step skipped when its result is already on disk:
 | Save profiles | `%LocalLow%\xd\Heartopia\XD` | `%LocalLow%\xd\心动小镇\XD` |
 | Server | chosen per profile (`GetRecommendZoneServer_h3995072540` under `HKCU\Software\xd\Heartopia`) | none — one region, no such value; the list is hidden |
 | Started by | the launcher, directly | the TapTap client, through the link above |
-| Storage tree | the chosen folder | its sibling with `-cn` appended — see §5 |
+| Storage tree | `runtime` under the storage base | `runtime-cn` under the same base — see §5 |
 
 The profiles are the same mechanism in both — the `PC` folder, parked siblings, `active_profile.txt`
 — only the product name in the path differs, since it is Unity's `persistentDataPath`.
@@ -147,7 +151,7 @@ the real check happens in the generator on the next launch.
 
 ## 5. Storage tree
 
-Default `%LocalLow%\Bugtopia\runtime`, chosen in the launcher. Its shape is forced, not designed:
+Default tree `%LocalLow%\Bugtopia\runtime`. Its shape is forced, not designed:
 BepInEx derives its root from the **grandparent of the preloader DLL** and hangs everything off it.
 
 ```
@@ -166,11 +170,13 @@ runtime/
 
 Deleting `runtime/` undoes the whole installation.
 
-The TapTap CN build gets a tree of its own beside the chosen one — `runtime-cn` for the default, or
-`<chosen>-cn` (`<drive>:\cn` for a drive root). The interop assemblies are generated from one
-`GameAssembly.dll`, and the CN build does not ship the global one's, so a shared tree would have the
-generator rebuild them, for minutes, on every switch between the two. Each tree is prepared from the
-same BepInEx source; expert mode says where the CN one is under the storage field.
+The storage field is the base, `%LocalLow%\Bugtopia` unless another folder is chosen. The global
+build uses `runtime` under that base and the TapTap CN build uses `runtime-cn`. A path saved by an
+older launcher that already ends in `runtime` or `runtime-cn` is read as the base above it. The
+interop assemblies are generated from one `GameAssembly.dll`, and the CN build does not ship the
+global one's, so a shared tree would have the generator rebuild them, for minutes, on every switch
+between the two. Each tree is prepared from the same BepInEx source; the line under the storage
+field names the tree for the build currently selected.
 
 ---
 
@@ -212,6 +218,16 @@ nearest one).
 **Runtime.** .NET 8 published with NativeAOT — one file, no runtime on the machine. `TrimMode=full`,
 `IlcOptimizationPreference=Size`, `InvariantGlobalization`, and `EventSourceSupport`,
 `MetadataUpdaterSupport`, `HttpActivityPropagationSupport` all off.
+
+**Language.** The window UI uses the same six languages as the Android launcher and the in-game
+mod: `en`, `es`, `zh-CN`, `pt-BR`, `th`, `ko`, plus `system`. The pick is stored as `language` in
+`%LocalLow%\Bugtopia\launcher.json`. A missing, blank, or unknown key loads as `system`. `system`
+follows the Windows UI language (`GetUserPreferredUILanguages` / `GetUserDefaultUILanguage`):
+`zh-Hans`/`zh-CN` → `zh-CN`, `es-*` → `es`, `pt-BR` → `pt-BR`, `th`, `ko`, `en`; anything else,
+including `ru`, `zh-Hant` and `pt-PT`, falls back to English. The language select sits in the
+header, top-left, in both the simple and expert views; Expert mode stays on the right. Changing
+it re-labels the window immediately. `%LocalLow%\Bugtopia\launcher.log` and the expert log box
+stay English.
 
 **UI.** A native Win32 window (`BugtopiaLauncher/Win32/`), nothing but P/Invoke: backgrounds, cards,
 icons and gradients drawn with GDI+, text with GDI (ClearType), buttons and the checkboxes as real
@@ -266,11 +282,12 @@ pwsh launcher/build-launchers.ps1 -NoLink
 
 `-NoLink` adds `Bugtopia-Launcher-<version>-offline-nolink.exe`: the offline build with the BepInEx
 mod compiled `-p:Telegram=false` inside it. It publishes into its own `bin\offline-nolink\`, and the
-script fails if that plugin still carries a Telegram trace - the check CI runs on the Universal
-no-link DLL. CI builds it on every tag and attaches it to the release.
+script fails if that plugin still carries a Telegram trace - the same check
+`ci/build-github-release.ps1` runs on `bugtopia-bepinex-nolink.dll`. The GitHub release kit
+attaches that dll.
 
-`ci/publish-launcher.ps1` is the publish half on its own — CI calls it directly, so a local build
-and a release build cannot drift apart. It refuses to publish when a payload file is missing or when
+`ci/publish-launcher.ps1` is the publish half on its own — the GitHub release build calls it
+directly, so a local launcher build and a release build cannot drift apart. It refuses to publish when a payload file is missing or when
 a launcher is running from the build output, both of which the build only warns about.
 
 ### Prerequisites
@@ -290,17 +307,22 @@ under `bin\<flavour>\x64\`. Both scripts already do this.
 
 ---
 
-## 9. CI
+## 9. GitHub release
 
-`.github/workflows/melonloader-releaseship.yml` runs on `v*` tags only and builds the mod first, so
-the offline launcher embeds `dist\bugtopia-bepinex.dll` — the exact file the release publishes, not
-a second copy built beside it. The offline-nolink launcher embeds `dist\bugtopia-bepinex-nolink.dll`,
-built with `-p:Telegram=false` and checked for Telegram traces like the Universal no-link DLL; that
-DLL itself goes into the artifacts but not onto the release. The tracked disk plugins
-(`plugins\*\*.csproj`) are built once against `dist\bugtopia-bepinex.dll` and attached to the
-release as their own dll; copy them into `%LocalLow%\Bugtopia\Plugins` and turn Enabled on.
-`internal-plugins` is not in the checkout, so it is not built or published. All three exes go into
-the artifacts and onto the release, named from the tag:
+GitHub Actions does not build or publish releases. Build the kit locally from the **loader**
+worktree. The numeric version and the launcher file names come from the nearest tag on **main**.
+
+```powershell
+powershell -File ci/build-github-release.ps1
+powershell -File ci/publish-github-release.ps1 -NotesPath release\github\notes.md
+```
+
+The build stages the same assets CI used to attach. The offline launcher embeds
+`bugtopia-bepinex.dll` — the exact file the release publishes. The offline-nolink launcher embeds
+`bugtopia-bepinex-nolink.dll`, built with `-p:Telegram=false` and checked for Telegram traces.
+Tracked disk plugins (`plugins\*\*.csproj` listed by `git ls-files`) are built once against
+`bugtopia-bepinex.dll`. `internal-plugins` is not published. Untracked probe plugins are skipped.
+All three exes are named from the main tag:
 
 ```
 Bugtopia-Launcher-2.8.3-offline.exe
@@ -320,7 +342,15 @@ Bugtopia-Launcher-2.8.3-offline-nolink.exe
 | BepInEx itself | `<storage>\BepInEx\LogOutput.log` |
 
 The launcher writes every line it shows to its own file first, so a launcher that dies before the
-window opens still leaves an account of it.
+window opens still leaves an account of it. Those lines, and the expert log box that mirrors them,
+are English regardless of the window language.
+
+Expert mode has **Collect logs**. It asks where to save `bugtopia_logs.zip` and packs every log
+the launcher, BepInEx and the mod have written: `launcher.log`, both `runtime` and `runtime-cn`
+trees, `%LocalLow%\Bugtopia\Logs` and the 100 newest
+files in `Logs\archive\`, Unity `Player.log` for both game editions, and any leftover
+`BepInEx\*.log` in a detected game folder. Crash dumps (`*.dmp`) are left out. `manifest.txt` in
+the zip lists what was packed, missing, or unreadable.
 
 ---
 

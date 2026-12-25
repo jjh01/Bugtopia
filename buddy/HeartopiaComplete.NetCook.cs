@@ -602,6 +602,7 @@ namespace HeartopiaMod
         {
             this.netCookRecipeEntries.Clear();
             this.netCookVisibleRecipeEntries.Clear();
+            this.BumpNetCookRecipeListGeneration();
             this.ClearNetCookRecentRecipeIds();
             this.netCookRecipeCookerTypes.Clear();
             this.netCookRecipeRequirementsCache.Clear();
@@ -685,7 +686,10 @@ namespace HeartopiaMod
                 }
 
                 attempted = true;
-                processedTargets++;
+                if (NetCookTargetCountsTowardActionCap(target))
+                {
+                    processedTargets++;
+                }
                 this.ApplyNetCookTargetContext(target);
 
                 if (this.netCookDrainAfterIngredientsRunOut)
@@ -804,6 +808,18 @@ namespace HeartopiaMod
                         continue;
                     }
 
+                    // lo-cache Idle is not enough: the view event can still say the stove has food
+                    // (the server then answers OnPrepareFail, tip 10140). Mirror that onto the lo
+                    // entry and attend instead of sending another prepare.
+                    if (this.TryRedirectNetCookPrepareToEventCache(i, target, now, ref readyTargets))
+                    {
+                        if (processedTargets >= NetCookMaxActionsPerTick)
+                        {
+                            break;
+                        }
+                        continue;
+                    }
+
                     if (!this.TryBuildNetCookMaterials(this.netCookRecipeId, out List<uint> freshMaterials, out string materialStatus))
                     {
                         this.BeginNetCookDrain(this.FormatNetCookIngredientDrainReason(materialStatus));
@@ -867,7 +883,28 @@ namespace HeartopiaMod
                     else
                     {
                         this.netCookStatus = "StartCooking failed on stove " + target.CookerNetId + ". Retrying...";
-                        target.NextActionAt = now + 2f;
+                        if (this.TryGetNetCookTargetCookingStatus(target, out int startFailStatus, out _, out _, out _))
+                        {
+                            if (startFailStatus == 0 && now - target.LastCookCommandAt >= 2f)
+                            {
+                                target.Phase = 0;
+                                target.PrepareInFlight = false;
+                                target.NextActionAt = now + 1.2f;
+                            }
+                            else if (startFailStatus >= 1 && startFailStatus <= 6)
+                            {
+                                target.Phase = 2;
+                                target.NextActionAt = now;
+                            }
+                            else
+                            {
+                                target.NextActionAt = now + 2f;
+                            }
+                        }
+                        else
+                        {
+                            target.NextActionAt = now + 2f;
+                        }
                     }
                 }
                 else if (target.Phase == 3)
@@ -877,6 +914,7 @@ namespace HeartopiaMod
                         target.Phase = 2;
                         target.ContinuePulses++;
                         target.LastCookCommandAt = now;
+                        target.UrgentStatus = 0;
                         target.SentCount++;
                         this.netCookSentCount++;
                         target.NextActionAt = now + NetCookPhaseAdvanceDelaySeconds;
@@ -892,6 +930,8 @@ namespace HeartopiaMod
                 {
                     if (this.TryGetNetCookTargetCookingStatus(target, out int cookingStatus, out int resultRecipeId, out int foodQuality, out string statusDetails))
                     {
+                        int previousStatus = target.LastStatus;
+                        ClearNetCookUrgentDangerIfConsumed(target, cookingStatus);
                         if (target.LastStatus != cookingStatus)
                         {
                             target.LastStatus = cookingStatus;
@@ -944,8 +984,8 @@ namespace HeartopiaMod
                         else if (cookingStatus == 3 || cookingStatus == 4)
                         {
                             target.IdleRetries = 0;
-                            target.DangerSeenAt = now;
-                            if (now - target.LastStatusActionAt < 1.5f)
+                            NoteNetCookDangerWindow(target, previousStatus, now);
+                            if (NetCookReliefAlreadySent(target))
                             {
                                 target.NextActionAt = now + this.GetNetCookStatusPollDelay(target);
                             }
@@ -955,6 +995,7 @@ namespace HeartopiaMod
                                 target.ReliefSentAt = now;
                                 target.LastStatusActionAt = now;
                                 target.LastCookCommandAt = now;
+                                target.UrgentStatus = 0;
                                 target.SentCount++;
                                 this.netCookSentCount++;
                                 target.NextActionAt = now + NetCookPhaseAdvanceDelaySeconds;
@@ -1061,6 +1102,13 @@ namespace HeartopiaMod
             int actionsTaken = 0;
             int processedTargets = 0;
 
+            // Friends-only assist gate state, resolved lazily on the FIRST gated decision of this
+            // pass (not per frame, not per target): the friend binding, and — only when it resolved —
+            // the self netId once per pass.
+            bool assistGateBindingChecked = false;
+            bool assistGateBindingReady = false;
+            uint assistGateSelfNetId = 0U;
+
             // Assist sends mutate the SHARED cooker context (TryInvokeNetCook* read
             // netCookCookerNetId/netCookLevelObjectNetId), and the watch list is the mixed-kind
             // snapshot: an apply-per-target flipped netCookCookerStaticId/Type every frame, which
@@ -1094,7 +1142,10 @@ namespace HeartopiaMod
                 }
 
                 attempted = true;
-                processedTargets++;
+                if (NetCookTargetCountsTowardActionCap(target))
+                {
+                    processedTargets++;
+                }
 
                 // Mass cook owns this dish — its phase machine already relieves and collects it.
                 // A skip still counts as a processed target, so a fully-owned snapshot cannot make
@@ -1110,6 +1161,38 @@ namespace HeartopiaMod
                     continue;
                 }
 
+                // Friends-only assist gate (netCookAssistFriendsOnly): act only on stoves whose cook
+                // UpdateCookingStatusEvent identified as self or a friend. The stove/plot owner is
+                // never consulted. A failed friend-binding resolve skips EVERY target (nobody
+                // assisted, self included); an unknown cook (KnownCookNetId == 0) skips too. Same
+                // NextActionAt backoff as the mass-cook ownership skip.
+                if (this.netCookAssistFriendsOnly)
+                {
+                    if (!assistGateBindingChecked)
+                    {
+                        assistGateBindingChecked = true;
+                        assistGateBindingReady = this.TryEnsureStealthBlockFriendLevelBinding();
+                        if (assistGateBindingReady)
+                        {
+                            this.TryResolveSelfPlayerNetId(out assistGateSelfNetId);
+                        }
+                    }
+
+                    bool cookAllowed = assistGateBindingReady
+                        && target.KnownCookNetId != 0U
+                        && (target.KnownCookNetId == assistGateSelfNetId || this.TryStealthBlockIsFriend(target.KnownCookNetId));
+                    if (!cookAllowed)
+                    {
+                        target.NextActionAt = now + this.GetNetCookStatusPollDelay(target);
+                        this.netCookAssistTargets[i] = target;
+                        if (processedTargets >= NetCookMaxActionsPerTick)
+                        {
+                            break;
+                        }
+                        continue;
+                    }
+                }
+
                 if (target.Phase == 3)
                 {
                     this.ApplyNetCookTargetContext(target);
@@ -1118,6 +1201,7 @@ namespace HeartopiaMod
                         target.Phase = 2;
                         target.ContinuePulses++;
                         target.LastCookCommandAt = now;
+                        target.UrgentStatus = 0;
                         target.SentCount++;
                         this.netCookSentCount++;
                         target.NextActionAt = now + NetCookPhaseAdvanceDelaySeconds;
@@ -1142,6 +1226,8 @@ namespace HeartopiaMod
 
                 if (this.TryGetNetCookTargetCookingStatus(target, out int cookingStatus, out int resultRecipeId, out int foodQuality, out string statusDetails))
                 {
+                    int previousStatus = target.LastStatus;
+                    ClearNetCookUrgentDangerIfConsumed(target, cookingStatus);
                     if (target.LastStatus != cookingStatus)
                     {
                         target.LastStatus = cookingStatus;
@@ -1153,15 +1239,18 @@ namespace HeartopiaMod
 
                     if (cookingStatus == 3 || cookingStatus == 4)
                     {
-                        if (now - target.LastStatusActionAt < 1.5f)
+                        NoteNetCookDangerWindow(target, previousStatus, now);
+                        if (NetCookReliefAlreadySent(target))
                         {
                             target.NextActionAt = now + this.GetNetCookStatusPollDelay(target);
                         }
                         else if (this.TryInvokeNetCookInteractAfterApplying(target))
                         {
                             target.Phase = 3;
+                            target.ReliefSentAt = now;
                             target.LastStatusActionAt = now;
                             target.LastCookCommandAt = now;
+                            target.UrgentStatus = 0;
                             target.SentCount++;
                             this.netCookSentCount++;
                             target.NextActionAt = now + NetCookPhaseAdvanceDelaySeconds;
@@ -1295,6 +1384,81 @@ namespace HeartopiaMod
         {
             uint cookerNetId = target != null ? target.CookerNetId : 0U;
             return NetCookStatusPollDelaySeconds + (cookerNetId % 7U) * 0.03f;
+        }
+
+        private static bool NetCookReliefAlreadySent(NetCookTargetContext target)
+        {
+            return target != null
+                && target.DangerSeenAt > 0f
+                && target.ReliefSentAt >= target.DangerSeenAt;
+        }
+
+        private static void NoteNetCookDangerWindow(NetCookTargetContext target, int previousStatus, float now)
+        {
+            if (target == null)
+            {
+                return;
+            }
+
+            if (previousStatus == 3 || previousStatus == 4)
+            {
+                return;
+            }
+
+            // A fresh entry into Danger/Relief from any other status opens a new window even when the
+            // prior window ended with DangerSeenAt == ReliefSentAt on the same tick (e.g. 2→3 after relief).
+            target.DangerSeenAt = now;
+        }
+
+        private static void ClearNetCookUrgentDangerIfConsumed(NetCookTargetContext target, int cookingStatus)
+        {
+            if (target == null)
+            {
+                return;
+            }
+
+            if (target.UrgentStatus != 3 && target.UrgentStatus != 4)
+            {
+                return;
+            }
+
+            if (cookingStatus != 3 && cookingStatus != 4)
+            {
+                target.UrgentStatus = 0;
+                return;
+            }
+
+            if (NetCookReliefAlreadySent(target))
+            {
+                target.UrgentStatus = 0;
+            }
+        }
+
+        private static bool NetCookTargetCountsTowardActionCap(NetCookTargetContext target)
+        {
+            if (target == null)
+            {
+                return true;
+            }
+
+            if (target.Phase == 3)
+            {
+                return false;
+            }
+
+            if ((target.UrgentStatus == 3 || target.UrgentStatus == 4)
+                && !NetCookReliefAlreadySent(target))
+            {
+                return false;
+            }
+
+            if ((target.LastStatus == 3 || target.LastStatus == 4)
+                && !NetCookReliefAlreadySent(target))
+            {
+                return false;
+            }
+
+            return true;
         }
 
         // A stove with NO status source at all (streamed-out view, no lo-cache entry, no live
@@ -1701,6 +1865,7 @@ namespace HeartopiaMod
                 return false; // no status source — behave exactly as before and let the caller prepare
             }
 
+            int previousStatus = target.LastStatus;
             target.LastStatusSeenAt = now;
             if (cookingStatus == 0)
             {
@@ -1729,8 +1894,8 @@ namespace HeartopiaMod
 
             if (cookingStatus == 3 || cookingStatus == 4)
             {
-                target.DangerSeenAt = now;
-                if (now - target.LastStatusActionAt < 1.5f)
+                NoteNetCookDangerWindow(target, previousStatus, now);
+                if (NetCookReliefAlreadySent(target))
                 {
                     target.NextActionAt = now + 0.5f;
                     this.netCookTargets[targetIndex] = target;
@@ -1876,10 +2041,11 @@ namespace HeartopiaMod
                 return false;
             }
 
+            int previousStatus = target.LastStatus;
             target.LastStatusSeenAt = now;
             if (cookingStatus == 3 || cookingStatus == 4)
             {
-                target.DangerSeenAt = now;
+                NoteNetCookDangerWindow(target, previousStatus, now);
             }
             if (target.LastStatus != cookingStatus)
             {
@@ -1911,7 +2077,7 @@ namespace HeartopiaMod
 
             if (cookingStatus == 3 || cookingStatus == 4)
             {
-                if (now - target.LastStatusActionAt < 1.5f)
+                if (NetCookReliefAlreadySent(target))
                 {
                     target.NextActionAt = now + 0.5f;
                     this.netCookTargets[targetIndex] = target;
@@ -2103,6 +2269,11 @@ namespace HeartopiaMod
             int foodQualityRaw = e.ReadInt32(44);
             int foodItemIdRaw = e.ReadInt32(56);
             uint ownerNetId = ExtractNetCookOwnerNetId(levelObjectNetId);
+            // data.OwnerNetId @60 — the netId of the player COOKING on this stove (distinct from
+            // ownerNetId, which is the stove-entity owner derived from the level object). Feeds the
+            // friends-only assist gate; a 0 is the component-removed reset (cook identity cleared).
+            uint dataOwnerNetId = e.ReadUInt32(60);
+            this.StampNetCookKnownCook(levelObjectNetId, dataOwnerNetId, Time.unscaledTime);
             bool trackedCooker = this.IsNetCookDiagTrackedCooker(cookNetId);
             bool trackedLevelObject = this.IsNetCookDiagTrackedLevelObject(levelObjectNetId);
             bool trackedOwner = this.IsNetCookDiagTrackedOwnerNetId(ownerNetId);
@@ -2167,8 +2338,12 @@ namespace HeartopiaMod
                     entry.FoodItemId = foodItemIdRaw;
                     entry.UpdatedAt = Time.unscaledTime;
                     this.netCookStatusCache[cookNetId] = entry;
-                    this.WakeNetCookTargetsForUrgentStatus(levelObjectNetId, statusValue, Time.unscaledTime);
-                    this.WakeNetCookAssistTargetsForUrgentStatus(levelObjectNetId, statusValue, Time.unscaledTime);
+                    // The poll reads netCookStatusByLevelObject first and never consults this view
+                    // cache. A Failed/Danger that only arrived here used to leave the lo entry at
+                    // Preparing, so the collect/relief branch never ran.
+                    this.OfferNetCookLevelObjectStatus(levelObjectNetId, statusValue, foodQualityRaw, foodItemIdRaw, entry.UpdatedAt);
+                    this.WakeNetCookTargetsForUrgentStatus(levelObjectNetId, statusValue, entry.UpdatedAt);
+                    this.WakeNetCookAssistTargetsForUrgentStatus(levelObjectNetId, statusValue, entry.UpdatedAt);
                     if (this.netCookStatusDiagEnabled
                         && tracked
                         && (!hadPrevious || previous.Status != statusValue))
@@ -2209,6 +2384,37 @@ namespace HeartopiaMod
             // Harmony hook; only POPULATES the registry — Capture distance-culls via
             // RemoveOutOfRangeNetCookTargets, so no distance check here.
             this.TryRegisterNetCookWorldCookerFromCookingEvent(levelObjectNetId);
+        }
+
+        // Stamps the cook identity (data.OwnerNetId @60 — the COOK player, not the stove owner) onto
+        // every NetCookTargetContext whose LevelObjectNetId matches the event: the registry entries
+        // (netCookRegisteredTargets) and the assist watch list. A zero value is the component-removed
+        // reset — it clears KnownCookNetId so the stove reads as unknown to the friends-only gate.
+        private void StampNetCookKnownCook(ulong levelObjectNetId, uint dataOwnerNetId, float now)
+        {
+            if (levelObjectNetId == 0UL)
+            {
+                return;
+            }
+
+            foreach (NetCookTargetContext registered in this.netCookRegisteredTargets.Values)
+            {
+                if (registered != null && registered.LevelObjectNetId == levelObjectNetId)
+                {
+                    registered.KnownCookNetId = dataOwnerNetId;
+                    registered.KnownCookAt = dataOwnerNetId != 0U ? now : -999f;
+                }
+            }
+
+            for (int i = 0; i < this.netCookAssistTargets.Count; i++)
+            {
+                NetCookTargetContext target = this.netCookAssistTargets[i];
+                if (target != null && target.LevelObjectNetId == levelObjectNetId)
+                {
+                    target.KnownCookNetId = dataOwnerNetId;
+                    target.KnownCookAt = dataOwnerNetId != 0U ? now : -999f;
+                }
+            }
         }
 
         // Resolve the owner (CookBuild) from the event's levelObjectNetId and register it (once) with
@@ -2494,6 +2700,7 @@ namespace HeartopiaMod
         private static OnPrepareFailHookDelegate netCookOnPrepareFailTrampoline;
         private static int netCookPrepareFailCount; // written by the detour body (main thread)
         private int netCookPrepareFailSeen;
+        private bool netCookPrepareFailAnonymousLogged;
 
         private static void NetCookOnPrepareFailDetourBody()
         {
@@ -2577,8 +2784,7 @@ namespace HeartopiaMod
             }
         }
 
-        // A prepare rejection arrived: re-queue every recent unconfirmed send for an immediate
-        // retry (the signal carries no lo, but unconfirmed-recent is exactly the candidate set).
+        // Anonymous OnPrepareFail (tip 10140): no stove id. Release one unconfirmed send per signal.
         private void ProcessNetCookPrepareFailSignals()
         {
             if (this.netCookPrepareFailSeen == netCookPrepareFailCount)
@@ -2586,27 +2792,143 @@ namespace HeartopiaMod
                 return;
             }
 
-            this.netCookPrepareFailSeen = netCookPrepareFailCount;
+            int failCount = netCookPrepareFailCount;
+            int delta = failCount - this.netCookPrepareFailSeen;
+            if (delta < 0)
+            {
+                this.netCookPrepareFailSeen = failCount;
+                return;
+            }
+
+            this.netCookPrepareFailSeen = failCount;
+            if (!this.netCookPrepareFailAnonymousLogged)
+            {
+                this.netCookPrepareFailAnonymousLogged = true;
+                this.NetCookLog("OnPrepareFail signal has no stove id; releasing one unconfirmed prepare per signal.");
+            }
+
             float now = Time.unscaledTime;
+            int releases = delta;
+            if (releases > this.netCookTargets.Count)
+            {
+                releases = this.netCookTargets.Count;
+            }
+
+            for (int n = 0; n < releases; n++)
+            {
+                if (!this.ReleaseNewestUnconfirmedNetCookPrepare(now))
+                {
+                    break;
+                }
+            }
+        }
+
+        // The fail signal names no stove. Drop only the newest send that the server has not
+        // confirmed, so a rejected prepare does not stay in phase 1/2 until the run is stopped.
+        private bool ReleaseNewestUnconfirmedNetCookPrepare(float now)
+        {
+            int bestIndex = -1;
+            float bestSentAt = float.NegativeInfinity;
             for (int i = 0; i < this.netCookTargets.Count; i++)
             {
                 NetCookTargetContext target = this.netCookTargets[i];
-                if (target == null
-                    || target.PrepareConfirmed
-                    || target.Phase < 1
-                    || target.Phase > 2
-                    || now - target.LastCookCommandAt > 6f)
+                if (target == null || target.PrepareConfirmed || !target.PrepareInFlight)
                 {
                     continue;
                 }
 
-                target.Phase = 0;
-                target.LastStatus = -1;
-                target.PrepareInFlight = false; // the server said no — give the portion back to the budget
-                target.NextActionAt = now + 1.2f;
-                this.NetCookDiagLog("prepare REJECTED (OnPrepareFail) — fast retry stove=" + target.CookerNetId
-                    + " lo=" + target.LevelObjectNetId, force: true);
+                if (target.LastCookCommandAt < bestSentAt)
+                {
+                    continue;
+                }
+
+                bestSentAt = target.LastCookCommandAt;
+                bestIndex = i;
             }
+
+            if (bestIndex < 0)
+            {
+                return false;
+            }
+
+            NetCookTargetContext released = this.netCookTargets[bestIndex];
+            released.Phase = 0;
+            released.PrepareInFlight = false;
+            released.LastStatus = -1;
+            released.UrgentStatus = 0;
+            released.NextActionAt = now + 1.25f;
+            this.netCookTargets[bestIndex] = released;
+            this.NetCookLog("OnPrepareFail released unconfirmed stove=" + released.CookerNetId + ".");
+            return true;
+        }
+
+        // View-event status joins the lo cache the poll actually reads. A same-frame detour value
+        // is kept unless this event is a terminal status (Danger/Relief/Succeed/Failed) replacing
+        // a pre-terminal one — that is the Failed the lo entry was still calling Preparing.
+        private void OfferNetCookLevelObjectStatus(ulong levelObjectNetId, int statusValue, int foodQuality, int foodItemId, float now)
+        {
+            if (levelObjectNetId == 0UL || statusValue < 0 || statusValue > 6)
+            {
+                return;
+            }
+
+            bool hadPrevious = this.netCookStatusByLevelObject.TryGetValue(levelObjectNetId, out NetCookStatusCacheEntry previous);
+            if (hadPrevious)
+            {
+                bool upgradeToTerminal = statusValue >= 3 && previous.Status <= 2;
+                bool detourIsOlder = previous.UpdatedAt < now - 0.0001f;
+                if (!upgradeToTerminal && !detourIsOlder)
+                {
+                    return;
+                }
+            }
+
+            NetCookStatusCacheEntry entry;
+            entry.Status = statusValue;
+            entry.FoodQuality = foodQuality;
+            entry.FoodItemId = foodItemId;
+            entry.UpdatedAt = now;
+            this.netCookStatusByLevelObject[levelObjectNetId] = entry;
+        }
+
+        // True when the view-event cache says this stove is not idle and that reading is not older
+        // than the lo Idle the poll just trusted. Copies the event onto the lo entry and attends
+        // (collect / relief / watch) instead of PrepareCooking.
+        private bool TryRedirectNetCookPrepareToEventCache(int targetIndex, NetCookTargetContext target, float now, ref int readyTargets)
+        {
+            if (target == null || target.CookerNetId == 0U)
+            {
+                return false;
+            }
+
+            if (!this.netCookStatusCache.TryGetValue(target.CookerNetId, out NetCookStatusCacheEntry cached)
+                || cached.Status < 1
+                || cached.Status > 6)
+            {
+                return false;
+            }
+
+            if (target.LevelObjectNetId != 0UL
+                && this.netCookStatusByLevelObject.TryGetValue(target.LevelObjectNetId, out NetCookStatusCacheEntry lo)
+                && lo.Status == 0
+                && lo.UpdatedAt > cached.UpdatedAt)
+            {
+                return false;
+            }
+
+            if (target.LevelObjectNetId != 0UL)
+            {
+                NetCookStatusCacheEntry mirrored;
+                mirrored.Status = cached.Status;
+                mirrored.FoodQuality = cached.FoodQuality;
+                mirrored.FoodItemId = cached.FoodItemId;
+                mirrored.UpdatedAt = now;
+                this.netCookStatusByLevelObject[target.LevelObjectNetId] = mirrored;
+                this.WakeNetCookTargetsForUrgentStatus(target.LevelObjectNetId, cached.Status, now);
+            }
+
+            this.TryAttendNetCookInFlightDish(targetIndex, target, now, ref readyTargets);
+            return true;
         }
 
         // Urgent statuses must not wait out the ~0.75s poll pause: Danger needs the relief
@@ -2615,7 +2937,7 @@ namespace HeartopiaMod
         // send the command — event-to-command latency becomes one frame instead of a poll tick.
         private void WakeNetCookTargetsForUrgentStatus(ulong levelObjectNetId, int status, float now)
         {
-            if (levelObjectNetId == 0UL || (status != 3 && status != 5 && status != 6))
+            if (levelObjectNetId == 0UL || (status != 3 && status != 4 && status != 5 && status != 6))
             {
                 return;
             }
@@ -2634,9 +2956,9 @@ namespace HeartopiaMod
                 // every idle stove in the set until it burns.
                 target.UrgentStatus = status;
                 target.UrgentStatusAt = now;
-                if (status == 3)
+                if (status == 3 || status == 4)
                 {
-                    target.DangerSeenAt = now;
+                    NoteNetCookDangerWindow(target, target.LastStatus, now);
                 }
                 if (target.NextActionAt > now)
                 {
@@ -2713,6 +3035,10 @@ namespace HeartopiaMod
                 created.DangerSeenAt = -999f;
                 created.ReliefSentAt = -999f;
                 created.TrustedCollected = false;
+                // Fresh assist objects start with an unknown cook; the friends-only gate skips it
+                // until an UpdateCookingStatusEvent stamps it.
+                created.KnownCookNetId = 0U;
+                created.KnownCookAt = -999f;
                 this.netCookAssistTargets.Add(created);
             }
         }
@@ -2722,13 +3048,12 @@ namespace HeartopiaMod
             this.netCookAssistTargets.Clear();
         }
 
-        // Same wake as the mass-cook urgent path, for the assist list: Danger stamps DangerSeenAt and
-        // Succeed/Failed zero NextActionAt so the SAME frame's assist pass polls the cache. Assist does
-        // not use UrgentStatus for sorting — the wake is what matters; the send is still gated by the
-        // mass-cook ownership check in ProcessNetCookAutoAssistTargets.
+        // Same wake as the mass-cook urgent path, for the assist list: open danger windows via
+        // NoteNetCookDangerWindow, stamp UrgentStatus for the action cap, and zero NextActionAt so the
+        // SAME frame's assist pass polls the cache. The send is still gated by mass-cook ownership.
         private void WakeNetCookAssistTargetsForUrgentStatus(ulong levelObjectNetId, int status, float now)
         {
-            if (levelObjectNetId == 0UL || (status != 3 && status != 5 && status != 6))
+            if (levelObjectNetId == 0UL || (status != 3 && status != 4 && status != 5 && status != 6))
             {
                 return;
             }
@@ -2741,9 +3066,11 @@ namespace HeartopiaMod
                     continue;
                 }
 
-                if (status == 3)
+                if (status == 3 || status == 4)
                 {
-                    target.DangerSeenAt = now;
+                    NoteNetCookDangerWindow(target, target.LastStatus, now);
+                    target.UrgentStatus = status;
+                    target.UrgentStatusAt = now;
                 }
 
                 if (target.NextActionAt > now)
@@ -3183,6 +3510,31 @@ namespace HeartopiaMod
                 + " interaction=" + interaction);
         }
 
+        private bool NetCookListHasUnsentUrgentRelief(List<NetCookTargetContext> targets)
+        {
+            if (targets == null)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < targets.Count; i++)
+            {
+                NetCookTargetContext target = targets[i];
+                if (target == null)
+                {
+                    continue;
+                }
+
+                if ((target.UrgentStatus == 3 || target.UrgentStatus == 4)
+                    && !NetCookReliefAlreadySent(target))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private void ProcessNetCookStatusDiagnostics(float now)
         {
             if (!this.netCookStatusDiagEnabled || this.netCookTargets.Count <= 0)
@@ -3190,10 +3542,43 @@ namespace HeartopiaMod
                 return;
             }
 
-            this.EnsureNetCookStatusDiagHooks();
-            for (int i = 0; i < this.netCookTargets.Count; i++)
+            // An open danger window spends the frame on relief, not on probes.
+            if (this.NetCookListHasUnsentUrgentRelief(this.netCookTargets)
+                || this.NetCookListHasUnsentUrgentRelief(this.netCookAssistTargets))
             {
-                this.MaybeLogNetCookStatusDiagnostics(this.netCookTargets[i], now);
+                return;
+            }
+
+            this.EnsureNetCookStatusDiagHooks();
+            this.ProbeNetCookTrackingUi(out int trackingDangerButtons, out int trackingInteractButtons, out string trackingDetail);
+
+            int count = this.netCookTargets.Count;
+            if (this.netCookStatusDiagProbeCursor < 0 || this.netCookStatusDiagProbeCursor >= count)
+            {
+                this.netCookStatusDiagProbeCursor = 0;
+            }
+
+            int probed = 0;
+            int scanned = 0;
+            while (scanned < count && probed < NetCookStatusDiagProbesPerFrame)
+            {
+                int index = this.netCookStatusDiagProbeCursor;
+                this.netCookStatusDiagProbeCursor = index + 1;
+                if (this.netCookStatusDiagProbeCursor >= count)
+                {
+                    this.netCookStatusDiagProbeCursor = 0;
+                }
+
+                scanned++;
+                if (this.MaybeLogNetCookStatusDiagnostics(
+                    this.netCookTargets[index],
+                    now,
+                    trackingDangerButtons,
+                    trackingInteractButtons,
+                    trackingDetail))
+                {
+                    probed++;
+                }
             }
         }
 
@@ -3249,24 +3634,27 @@ namespace HeartopiaMod
             }
         }
 
-        private void MaybeLogNetCookStatusDiagnostics(NetCookTargetContext target, float now)
+        private bool MaybeLogNetCookStatusDiagnostics(
+            NetCookTargetContext target,
+            float now,
+            int trackingDangerButtons,
+            int trackingInteractButtons,
+            string trackingDetail)
         {
             if (target == null || target.CookerNetId == 0U)
             {
-                return;
+                return false;
             }
 
             if (this.netCookStatusDiagLastLogAt.TryGetValue(target.CookerNetId, out float lastLogAt)
                 && now - lastLogAt < NetCookStatusDiagLogIntervalSeconds)
             {
-                return;
+                return false;
             }
 
             this.netCookStatusDiagLastLogAt[target.CookerNetId] = now;
 
             NetCookStatusProbeSnapshot eventProbe = this.ProbeNetCookStatusFromEventCache(target.CookerNetId, now);
-            NetCookStatusProbeSnapshot auraProbe = this.ProbeNetCookStatusFromAuraMono(target);
-            this.ProbeNetCookTrackingUi(out int trackingDangerButtons, out int trackingInteractButtons, out string trackingDetail);
 
             string distanceText = "?";
             if (this.TryGetNetCookScanOrigin(out Vector3 scanOrigin, out _))
@@ -3295,7 +3683,6 @@ namespace HeartopiaMod
                 + " phase=" + target.Phase
                 + " dist=" + distanceText
                 + " | event: " + FormatNetCookStatusProbe(eventProbe)
-                + " | aura: " + FormatNetCookStatusProbe(auraProbe)
                 + " | tracking: dangerBtns=" + trackingDangerButtons
                 + " interactBtns=" + trackingInteractButtons
                 + (string.IsNullOrWhiteSpace(trackingDetail) ? string.Empty : " (" + trackingDetail + ")")
@@ -3307,6 +3694,7 @@ namespace HeartopiaMod
                 + " CookingStatus=" + this.netCookStatusDiagCookingStatusEvents
                 + " EntityRemove=" + this.netCookStatusDiagEntityRemoveEvents
                 + " EntityCreate=" + this.netCookStatusDiagEntityCreateEvents);
+            return true;
         }
 
         private static string FormatNetCookStatusProbe(NetCookStatusProbeSnapshot probe)
@@ -3513,28 +3901,6 @@ namespace HeartopiaMod
         {
             this.NetCookLog(message);
             this.NetCookDiagLog("capture: " + message);
-        }
-
-        // Cap enforcement for capture results. With Remember Stoves ON the contract is absolute:
-        // EVERY captured stove stays in the working set, no exceptions — the cap only bounds the
-        // memoryless mode, where it keeps the CLOSEST stoves (post-distance-sort) instead of
-        // whichever the ECS enumeration yielded first.
-        private void TrimNetCookTargetsToClosest(List<NetCookTargetContext> targets, string label)
-        {
-            if (targets == null || targets.Count <= NetCookMaxCaptureTargets)
-            {
-                return;
-            }
-
-            if (this.netCookRememberStoves)
-            {
-                this.NetCookCaptureLog("Keeping all " + targets.Count + " " + label + " (Remember Stoves).");
-                return;
-            }
-
-            int trimmed = targets.Count - NetCookMaxCaptureTargets;
-            targets.RemoveRange(NetCookMaxCaptureTargets, trimmed);
-            this.NetCookCaptureLog("Kept the closest " + NetCookMaxCaptureTargets + " " + label + "; trimmed " + trimmed + " farther one(s).");
         }
 
         // One target per burner, keyed by the STABLE wire lo. The per-source dedupe keys on
@@ -4063,7 +4429,6 @@ namespace HeartopiaMod
             // lo-keyed status cache is fed even with Status Diagnostics off — this is what makes
             // remote QTE work. One pump feeds whichever loop is about to send.
             this.PumpNetCookCookStatusDetour();
-            this.ProcessNetCookStatusDiagnostics(Time.unscaledTime);
 
             if (massCook && this.netCookTargets.Count > 0)
             {
@@ -4078,6 +4443,10 @@ namespace HeartopiaMod
             {
                 this.ProcessNetCookAutoAssistTargets(Time.unscaledTime);
             }
+
+            // After relief. The diag walk used to run first and, with a full stove set, held the
+            // frame long enough for Danger to expire into Failed before any interact was sent.
+            this.ProcessNetCookStatusDiagnostics(Time.unscaledTime);
         }
 
         private bool TryCaptureNetCookFromCurrentTarget()
@@ -4205,12 +4574,13 @@ namespace HeartopiaMod
                 }
 
                 this.netCookStatus = multiCaptureStatus;
-                this.NetCookCaptureLog("Capture failed: " + multiCaptureStatus);
+                this.LogNetCookCaptureFailure(multiCaptureStatus);
                 return false;
             }
             catch (Exception ex)
             {
                 this.netCookStatus = "Capture failed: " + ex.Message;
+                this.NetCookHookLog("Capture failed: " + ex.Message);
                 this.NetCookLog("TryCaptureNetCookFromCurrentTarget exception: " + ex);
                 return false;
             }
@@ -4424,7 +4794,6 @@ namespace HeartopiaMod
 
             if (this.netCookCaptureCoroutine != null
                 || this.netCookTargets.Count <= 0
-                || this.netCookTargets.Count >= NetCookMaxCaptureTargets
                 || desiredCookerStaticId <= 0)
             {
                 return;
@@ -4511,7 +4880,7 @@ namespace HeartopiaMod
                 bool useOwnerWindow = false;
                 if (useOwnerWindow)
                 {
-                    for (int seedIndex = 0; seedIndex < seeds.Count && this.netCookTargets.Count < NetCookMaxCaptureTargets; seedIndex++)
+                    for (int seedIndex = 0; seedIndex < seeds.Count; seedIndex++)
                     {
                         uint seedOwnerNetId = seeds[seedIndex];
                         if (seedOwnerNetId == 0U)
@@ -4521,7 +4890,7 @@ namespace HeartopiaMod
 
                         long start = Math.Max(1L, (long)seedOwnerNetId - NetCookFastOwnerNetIdProbeWindow);
                         long end = (long)seedOwnerNetId + NetCookFastOwnerNetIdProbeWindow;
-                        for (long ownerCandidate = start; ownerCandidate <= end && this.netCookTargets.Count < NetCookMaxCaptureTargets; ownerCandidate++)
+                        for (long ownerCandidate = start; ownerCandidate <= end; ownerCandidate++)
                         {
                             uint ownerCookBuildNetId = (uint)ownerCandidate;
                             if (!inspectedOwnerNetIds.Add(ownerCookBuildNetId))
@@ -4641,8 +5010,7 @@ namespace HeartopiaMod
                     }
                 }
 
-                if (this.netCookTargets.Count < NetCookMaxCaptureTargets
-                    && (forceBroadRefresh || useOwnerWindow || added > 0 || this.netCookTargets.Count < NetCookDeferredBroadRefreshTargetThreshold))
+                if (forceBroadRefresh || useOwnerWindow || added > 0 || this.netCookTargets.Count < NetCookDeferredBroadRefreshTargetThreshold)
                 {
                     List<uint> cookBuildPins = new List<uint>();
                     if (this.TryEnumerateNetCookCookBuildComponentObjects(out List<IntPtr> cookBuildComponents, out string enumerateStatus, cookBuildPins))
@@ -4665,7 +5033,7 @@ namespace HeartopiaMod
                     float maxScanDistance = Mathf.Clamp(this.netCookScanRadiusMeters, NetCookMinScanRadiusMeters, NetCookMaxScanRadiusMeters);
                     int broadFrameInspections = 0;
                     this.netCookStatus = "Refreshing nearby stove cache... " + this.netCookTargets.Count + " stove(s).";
-                    for (int entityIndex = 0; entityIndex < broadEntityNetIds.Count && this.netCookTargets.Count < NetCookMaxCaptureTargets; entityIndex++)
+                    for (int entityIndex = 0; entityIndex < broadEntityNetIds.Count; entityIndex++)
                     {
                         broadInspected++;
                         broadFrameInspections++;
@@ -5737,6 +6105,7 @@ namespace HeartopiaMod
                 this.NetCookLog("Rebuilding recipe cache for cookerStaticId=" + this.netCookCookerStaticId + " cookerType=" + this.netCookCookerType + "...");
                 this.netCookRecipeEntries.Clear();
                 this.netCookRecipeCookerTypes.Clear();
+                this.BumpNetCookRecipeListGeneration();
                 this.netCookRecipeCacheCookerStaticId = 0;
 
                 if (this.TryBuildNetCookRecipeCacheFromCookingSystemAllRecipesAuraMono())
@@ -5938,6 +6307,7 @@ namespace HeartopiaMod
         {
             this.netCookRecentRecipeIds.Clear();
             this.netCookRecentRecipeRank.Clear();
+            this.BumpNetCookRecentRankGeneration();
         }
 
         // -1 for a dish that is not in the recent list; otherwise its position in it.
@@ -6207,17 +6577,97 @@ namespace HeartopiaMod
             this.nextNetCookRecipeCacheRetryAt = Time.time + 0.75f;
         }
 
+        // Identity of netCookRecipeEntries. The sorted visible list is not rebuilt while this,
+        // the recent-rank version, the search text, and the cooker filter stay put.
+        private int netCookRecipeListGeneration;
+        private int netCookRecentRankGeneration;
+        // Bumped on every visible-list rebuild (and when the cache drops to empty) so the UGUI
+        // grid can tell "same sorted buffer" from "filter inputs changed".
+        private int netCookVisibleRecipeGeneration;
+        private bool netCookVisibleRecipeCacheValid;
+        private int netCookVisibleRecipeCacheListGeneration = -1;
+        private int netCookVisibleRecipeCacheRecentGeneration = -1;
+        private int netCookVisibleRecipeCacheCookerType = int.MinValue;
+        private int netCookVisibleRecipeCacheCookerStaticId = int.MinValue;
+        private bool netCookVisibleRecipeCacheFilterByType;
+        private int netCookVisibleRecipeCacheEntryCount = -1;
+        private string netCookVisibleRecipeCacheSearch = string.Empty;
+        private Comparison<KeyValuePair<int, string>> netCookVisibleRecipeSort;
+
+        private void BumpNetCookRecipeListGeneration()
+        {
+            this.netCookRecipeListGeneration++;
+            this.netCookVisibleRecipeCacheValid = false;
+            this.netCookVisibleRecipeGeneration++;
+        }
+
+        private void BumpNetCookRecentRankGeneration()
+        {
+            this.netCookRecentRankGeneration++;
+            this.netCookVisibleRecipeCacheValid = false;
+            this.netCookVisibleRecipeGeneration++;
+        }
+
+        private bool IsNetCookVisibleRecipeCacheCurrent(string search, bool filterByCookerType)
+        {
+            return this.netCookVisibleRecipeCacheValid
+                && this.netCookVisibleRecipeCacheListGeneration == this.netCookRecipeListGeneration
+                && this.netCookVisibleRecipeCacheRecentGeneration == this.netCookRecentRankGeneration
+                && this.netCookVisibleRecipeCacheCookerType == this.netCookCookerType
+                && this.netCookVisibleRecipeCacheCookerStaticId == this.netCookRecipeCacheCookerStaticId
+                && this.netCookVisibleRecipeCacheFilterByType == filterByCookerType
+                && this.netCookVisibleRecipeCacheEntryCount == this.netCookRecipeEntries.Count
+                && string.Equals(this.netCookVisibleRecipeCacheSearch, search, StringComparison.Ordinal);
+        }
+
+        // Recently cooked dishes float to the top, in the order the GAME lists them (newest first).
+        // Everything else keeps the name sort. Rank is a dictionary lookup: the comparator runs
+        // O(n log n) times per rebuild, and a rebuild happens only when the visible-list cache misses.
+        private int CompareNetCookVisibleRecipes(KeyValuePair<int, string> a, KeyValuePair<int, string> b)
+        {
+            int rankA = this.GetNetCookRecentRecipeRank(a.Key);
+            int rankB = this.GetNetCookRecentRecipeRank(b.Key);
+            if (rankA != rankB)
+            {
+                if (rankA < 0)
+                {
+                    return 1;
+                }
+
+                if (rankB < 0)
+                {
+                    return -1;
+                }
+
+                return rankA.CompareTo(rankB);
+            }
+
+            string nameA = a.Value ?? string.Empty;
+            string nameB = b.Value ?? string.Empty;
+            int byName = string.Compare(nameA, nameB, StringComparison.OrdinalIgnoreCase);
+            if (byName != 0)
+            {
+                return byName;
+            }
+
+            return a.Key.CompareTo(b.Key);
+        }
+
         private List<KeyValuePair<int, string>> GetVisibleNetCookRecipeEntries()
         {
-            this.netCookVisibleRecipeEntries.Clear();
             if (!this.EnsureNetCookRecipeCache())
             {
+                if (this.netCookVisibleRecipeCacheValid || this.netCookVisibleRecipeEntries.Count > 0)
+                {
+                    this.netCookVisibleRecipeEntries.Clear();
+                    this.netCookVisibleRecipeCacheValid = false;
+                    this.netCookVisibleRecipeGeneration++;
+                }
+
                 return this.netCookVisibleRecipeEntries;
             }
 
             string search = (this.netCookRecipeSearchText ?? string.Empty).Trim();
-            bool filterBySearch = !string.IsNullOrWhiteSpace(search);
-
             // netCookRecipeCookerTypes is written wholesale with the cookware type the cache was
             // built at, so once that type is stale EVERY tag is wrong and the filter below throws the
             // whole list away. EnsureNetCookRecipeCache would rebuild — except it is frozen while a
@@ -6226,6 +6676,13 @@ namespace HeartopiaMod
             // stoves (cookware type 0) with scanned ones lands right on it: empty dropdown mid-run.
             // Drop the filter instead; at a stale type it carries no information anyway.
             bool filterByCookerType = this.netCookCookerType > 0 && this.IsNetCookRecipeCacheTypeUsable();
+            if (this.IsNetCookVisibleRecipeCacheCurrent(search, filterByCookerType))
+            {
+                return this.netCookVisibleRecipeEntries;
+            }
+
+            this.netCookVisibleRecipeEntries.Clear();
+            bool filterBySearch = !string.IsNullOrWhiteSpace(search);
 
             for (int i = 0; i < this.netCookRecipeEntries.Count; i++)
             {
@@ -6252,43 +6709,21 @@ namespace HeartopiaMod
             // (NetCook.cs ~3701, NetCookStoveType.cs ~1149). Dropping entries out of it would let a
             // stock shortage silently overwrite the recipe the user picked for that menu. The
             // "Only What I Can Cook" filter is applied by the UI, over this list.
-
-            this.netCookVisibleRecipeEntries.Sort((a, b) =>
+            if (this.netCookVisibleRecipeSort == null)
             {
-                // Recently cooked dishes float to the top, in the order the GAME lists them
-                // (newest first) rather than alphabetically — that ordering is the whole point of
-                // the group. Everything else keeps the original name sort below it.
-                //
-                // Rank comes from a dictionary, not IndexOf: this comparator runs O(n log n) times
-                // per rebuild and the rebuild happens EVERY frame the dropdown is open.
-                int rankA = this.GetNetCookRecentRecipeRank(a.Key);
-                int rankB = this.GetNetCookRecentRecipeRank(b.Key);
-                if (rankA != rankB)
-                {
-                    if (rankA < 0)
-                    {
-                        return 1;
-                    }
+                this.netCookVisibleRecipeSort = this.CompareNetCookVisibleRecipes;
+            }
 
-                    if (rankB < 0)
-                    {
-                        return -1;
-                    }
-
-                    return rankA.CompareTo(rankB);
-                }
-
-                string nameA = a.Value ?? string.Empty;
-                string nameB = b.Value ?? string.Empty;
-                int byName = string.Compare(nameA, nameB, StringComparison.OrdinalIgnoreCase);
-                if (byName != 0)
-                {
-                    return byName;
-                }
-
-                return a.Key.CompareTo(b.Key);
-            });
-
+            this.netCookVisibleRecipeEntries.Sort(this.netCookVisibleRecipeSort);
+            this.netCookVisibleRecipeCacheValid = true;
+            this.netCookVisibleRecipeCacheListGeneration = this.netCookRecipeListGeneration;
+            this.netCookVisibleRecipeCacheRecentGeneration = this.netCookRecentRankGeneration;
+            this.netCookVisibleRecipeCacheCookerType = this.netCookCookerType;
+            this.netCookVisibleRecipeCacheCookerStaticId = this.netCookRecipeCacheCookerStaticId;
+            this.netCookVisibleRecipeCacheFilterByType = filterByCookerType;
+            this.netCookVisibleRecipeCacheEntryCount = this.netCookRecipeEntries.Count;
+            this.netCookVisibleRecipeCacheSearch = search;
+            this.netCookVisibleRecipeGeneration++;
             return this.netCookVisibleRecipeEntries;
         }
 
@@ -6524,11 +6959,6 @@ namespace HeartopiaMod
             HashSet<uint> seenCookerNetIds = new HashSet<uint>();
             for (int i = 0; i < resolveCandidates.Count; i++)
             {
-                if (targets.Count >= NetCookMaxCaptureTargets)
-                {
-                    break;
-                }
-
                 ulong candidateLevelObjectNetId = resolveCandidates[i];
                 if (!this.TryResolveNetCookContextFromLevelObjectAuraMono(candidateLevelObjectNetId, out uint cookerNetId, out int cookerStaticId, out int cookerType, out string resolveStatus))
                 {
@@ -6626,7 +7056,7 @@ namespace HeartopiaMod
             }
 
             int ownerWindowAdded = 0;
-            if (!deferOwnerWindowExpansion && targets.Count > 0 && targets.Count < NetCookMaxCaptureTargets && this.TryGetNetCookScanOrigin(out Vector3 scanOrigin, out _))
+            if (!deferOwnerWindowExpansion && targets.Count > 0 && this.TryGetNetCookScanOrigin(out Vector3 scanOrigin, out _))
             {
                 HashSet<uint> ownerSeedNetIds = new HashSet<uint>();
                 for (int i = 0; i < targets.Count; i++)
@@ -6640,27 +7070,24 @@ namespace HeartopiaMod
 
                 int skippedDifferentCooker = 0;
                 int skippedDuplicateCooker = 0;
-                if (targets.Count < NetCookMaxCaptureTargets)
-                {
-                    ownerWindowAdded += this.TryAddNearbyCookBuildTargetsByOwnerNetIdWindow(
-                        targets,
-                        seenTargets,
-                        seenCookerNetIds,
-                        ownerSeedNetIds,
-                        scanOrigin,
-                        desiredCookerStaticId,
-                        desiredCookerType,
-                        ref skippedDifferentCooker,
-                        ref skippedDuplicateCooker,
-                        null,
-                        NetCookFastOwnerNetIdProbeWindow);
-                }
+                ownerWindowAdded += this.TryAddNearbyCookBuildTargetsByOwnerNetIdWindow(
+                    targets,
+                    seenTargets,
+                    seenCookerNetIds,
+                    ownerSeedNetIds,
+                    scanOrigin,
+                    desiredCookerStaticId,
+                    desiredCookerType,
+                    ref skippedDifferentCooker,
+                    ref skippedDuplicateCooker,
+                    null,
+                    NetCookFastOwnerNetIdProbeWindow);
                 if (ownerWindowAdded > 0)
                 {
                     this.NetCookCaptureLog("Added " + ownerWindowAdded + " nearby cooker target(s) from owner-window expansion.");
                 }
             }
-            else if (deferOwnerWindowExpansion && targets.Count > 0 && targets.Count < NetCookMaxCaptureTargets)
+            else if (deferOwnerWindowExpansion && targets.Count > 0)
             {
                 this.NetCookCaptureLog("Deferred owner-window expansion; using " + targets.Count + " seed cooker target(s) for initial capture.");
             }
@@ -6724,12 +7151,49 @@ namespace HeartopiaMod
 
             // Remember-restart resolves (start button, not the Capture button) keep the remembered
             // set at any distance — range culling there is what shrank remote restarts to one stove.
+            float maxScanDistance = Mathf.Clamp(this.netCookScanRadiusMeters, NetCookMinScanRadiusMeters, NetCookMaxScanRadiusMeters);
+            float nearestCulledMeters = -1f;
+            if (!(this.netCookRememberStoves && !explicitCapture)
+                && targets.Count > 0
+                && this.TryGetNetCookScanOrigin(out Vector3 cullOrigin, out _))
+            {
+                for (int ni = 0; ni < targets.Count; ni++)
+                {
+                    NetCookTargetContext t = targets[ni];
+                    if (t == null)
+                    {
+                        continue;
+                    }
+
+                    if (!t.HasWorldPosition
+                        && this.TryGetNetCookTargetWorldPosition(t.LevelObjectNetId, t.CookerNetId, out Vector3 resolved)
+                        && resolved != Vector3.zero)
+                    {
+                        t.HasWorldPosition = true;
+                        t.WorldPosition = resolved;
+                        targets[ni] = t;
+                    }
+
+                    if (!t.HasWorldPosition)
+                    {
+                        continue;
+                    }
+
+                    float d = Vector3.Distance(cullOrigin, t.WorldPosition);
+                    if (nearestCulledMeters < 0f || d < nearestCulledMeters)
+                    {
+                        nearestCulledMeters = d;
+                    }
+                }
+            }
+
             int removedOutOfRange = this.netCookRememberStoves && !explicitCapture
                 ? 0
                 : this.RemoveOutOfRangeNetCookTargets(targets, seenTargets, seenCookerNetIds);
             if (removedOutOfRange > 0)
             {
-                this.NetCookCaptureLog("Filtered " + removedOutOfRange + " cooker target(s) outside scan radius=" + Mathf.Clamp(this.netCookScanRadiusMeters, NetCookMinScanRadiusMeters, NetCookMaxScanRadiusMeters).ToString("F0") + "m.");
+                this.NetCookCaptureLog("Filtered " + removedOutOfRange + " cooker target(s) outside scan radius=" + maxScanDistance.ToString("F0") + "m"
+                    + (nearestCulledMeters >= 0f ? (" nearest=" + nearestCulledMeters.ToString("F1") + "m") : string.Empty) + ".");
             }
 
             this.RegisterNetCookTargets(targets);
@@ -6737,8 +7201,18 @@ namespace HeartopiaMod
 
             if (targets.Count <= 0)
             {
-                status = "Nearby scan found no valid cooker targets.";
-                this.NetCookDiagLog("capture: FAILED — all sources empty (see stage lines above).");
+                if (removedOutOfRange > 0)
+                {
+                    status = "Found " + removedOutOfRange + " stove(s) but all outside " + maxScanDistance.ToString("F0") + "m"
+                        + (nearestCulledMeters >= 0f ? (" (nearest " + nearestCulledMeters.ToString("F0") + "m)") : string.Empty)
+                        + ". Increase Scan Radius or move closer.";
+                }
+                else
+                {
+                    status = "Nearby scan found no valid cooker targets.";
+                }
+
+                this.NetCookDiagLog("capture: FAILED — " + status);
                 return false;
             }
 
@@ -6748,7 +7222,6 @@ namespace HeartopiaMod
             }
 
             this.RemoveNetCookDuplicateLevelObjectTargets(targets);
-            this.TrimNetCookTargetsToClosest(targets, "stove(s)");
             status = "Captured " + targets.Count + " nearby stove(s) within " + Mathf.Clamp(this.netCookScanRadiusMeters, NetCookMinScanRadiusMeters, NetCookMaxScanRadiusMeters).ToString("F0") + "m.";
             this.NetCookCaptureLog(status);
             this.LogNetCookTargetSummary(targets);
@@ -6762,7 +7235,7 @@ namespace HeartopiaMod
                 return candidateLevelObjects ?? new List<ulong>(0);
             }
 
-            List<ulong> resolveCandidates = new List<ulong>(Math.Min(candidateLevelObjects.Count, NetCookMaxCaptureTargets));
+            List<ulong> resolveCandidates = new List<ulong>(candidateLevelObjects.Count);
             int composedCount = 0;
             int ownerlessComposedCount = 0;
             int lowIdCount = 0;
@@ -6780,14 +7253,10 @@ namespace HeartopiaMod
 
                     resolveCandidates.Add(levelObjectNetId);
                     composedCount++;
-                    if (resolveCandidates.Count >= NetCookMaxCaptureTargets)
-                    {
-                        break;
-                    }
                 }
             }
 
-            for (int i = 0; i < candidateLevelObjects.Count && resolveCandidates.Count < NetCookMaxCaptureTargets; i++)
+            for (int i = 0; i < candidateLevelObjects.Count; i++)
             {
                 ulong levelObjectNetId = candidateLevelObjects[i];
                 if (levelObjectNetId == 0UL || levelObjectNetId > uint.MaxValue)
@@ -6809,7 +7278,7 @@ namespace HeartopiaMod
             {
                 if (resolveCandidates.Count < candidateLevelObjects.Count)
                 {
-                    this.NetCookLog("Prioritizing " + composedCount + " composed cooker candidate(s) plus " + lowIdCount + " nearby world-scan candidate(s); skippedOwnerlessComposed=" + ownerlessComposedCount + " capped " + (candidateLevelObjects.Count - resolveCandidates.Count) + " candidate(s).");
+                    this.NetCookLog("Prioritizing " + composedCount + " composed cooker candidate(s) plus " + lowIdCount + " nearby world-scan candidate(s); skippedOwnerlessComposed=" + ownerlessComposedCount + " skipped " + (candidateLevelObjects.Count - resolveCandidates.Count) + " candidate(s).");
                 }
                 else if (composedCount > 0)
                 {
@@ -6819,13 +7288,13 @@ namespace HeartopiaMod
                 return resolveCandidates;
             }
 
-            List<ulong> cappedCandidates = new List<ulong>(NetCookMaxCaptureTargets);
-            for (int i = 0; i < candidateLevelObjects.Count && cappedCandidates.Count < NetCookMaxCaptureTargets; i++)
+            List<ulong> fallbackCandidates = new List<ulong>(candidateLevelObjects.Count);
+            for (int i = 0; i < candidateLevelObjects.Count; i++)
             {
-                cappedCandidates.Add(candidateLevelObjects[i]);
+                fallbackCandidates.Add(candidateLevelObjects[i]);
             }
-            this.NetCookLog("Capped cooker candidate resolves at " + cappedCandidates.Count + " of " + candidateLevelObjects.Count + ".");
-            return cappedCandidates;
+            this.NetCookLog("Using " + fallbackCandidates.Count + " cooker candidate resolve(s).");
+            return fallbackCandidates;
         }
 
         private int TryAddRegisteredWorldCookerTargets(List<NetCookTargetContext> targets, HashSet<string> seenTargets, HashSet<uint> seenCookerNetIds, int desiredCookerStaticId, int desiredCookerType)
@@ -6840,11 +7309,6 @@ namespace HeartopiaMod
             int skippedDuplicateCooker = 0;
             foreach (NetCookRegisteredWorldCooker registeredCooker in this.netCookRegisteredWorldCookers.Values)
             {
-                if (targets.Count >= NetCookMaxCaptureScanTargets)
-                {
-                    break;
-                }
-
                 if (registeredCooker == null
                     || registeredCooker.OwnerNetId == 0U
                     || registeredCooker.StaticId <= 0)
@@ -6941,11 +7405,6 @@ namespace HeartopiaMod
             int added = 0;
             foreach (NetCookTargetContext registeredTarget in this.netCookRegisteredTargets.Values)
             {
-                if (targets.Count >= NetCookMaxCaptureScanTargets)
-                {
-                    break;
-                }
-
                 if (registeredTarget == null
                     || registeredTarget.CookerNetId == 0U
                     || registeredTarget.LevelObjectNetId == 0UL
@@ -7057,7 +7516,7 @@ namespace HeartopiaMod
             float maxScanDistance = Mathf.Clamp(this.netCookScanRadiusMeters, NetCookMinScanRadiusMeters, NetCookMaxScanRadiusMeters);
             try
             {
-            for (int i = 0; i < burnerEntries.Count && targets.Count < NetCookMaxCaptureTargets; i++)
+            for (int i = 0; i < burnerEntries.Count; i++)
             {
                 IntPtr entryObj = burnerEntries[i];
                 if (entryObj == IntPtr.Zero)
@@ -7065,13 +7524,7 @@ namespace HeartopiaMod
                     continue;
                 }
 
-                if (!this.TryGetMonoUInt64Member(entryObj, "Key", out ulong levelObjectNetId)
-                    && !this.TryGetMonoUInt64Member(entryObj, "key", out levelObjectNetId)
-                    && !this.TryGetMonoUInt64Member(entryObj, "_key", out levelObjectNetId))
-                {
-                    continue;
-                }
-                if (levelObjectNetId <= uint.MaxValue)
+                if (!this.TryGetNetCookBurnerMapEntryKey(entryObj, out ulong levelObjectNetId))
                 {
                     continue;
                 }
@@ -7080,6 +7533,11 @@ namespace HeartopiaMod
                 if ((!this.TryGetMonoObjectMember(entryObj, "Value", out cookingComponentObj) || cookingComponentObj == IntPtr.Zero)
                     && (!this.TryGetMonoObjectMember(entryObj, "value", out cookingComponentObj) || cookingComponentObj == IntPtr.Zero)
                     && (!this.TryGetMonoObjectMember(entryObj, "_value", out cookingComponentObj) || cookingComponentObj == IntPtr.Zero))
+                {
+                    continue;
+                }
+
+                if (!this.TryResolveNetCookCaptureWireLevelObjectId(levelObjectNetId, cookingComponentObj, out levelObjectNetId))
                 {
                     continue;
                 }
@@ -7209,7 +7667,6 @@ namespace HeartopiaMod
 
             this.RemoveNetCookDuplicateLevelObjectTargets(targets);
             this.SortNetCookTargetsByDistanceFromScanOrigin(targets);
-            this.TrimNetCookTargetsToClosest(targets, "cached stove(s)");
             this.RegisterNetCookTargets(targets);
             status = "Captured " + targets.Count + " cached stove(s) within " + Mathf.Clamp(this.netCookScanRadiusMeters, NetCookMinScanRadiusMeters, NetCookMaxScanRadiusMeters).ToString("F0") + "m.";
             this.NetCookLog(status + (removedOutOfRange > 0 ? " Filtered " + removedOutOfRange + " stale cached target(s)." : string.Empty));
@@ -7349,22 +7806,18 @@ namespace HeartopiaMod
                 }
 
                 float maxScanDistance = Mathf.Clamp(this.netCookScanRadiusMeters, NetCookMinScanRadiusMeters, NetCookMaxScanRadiusMeters);
-                List<NetCookTargetContext> discoveredTargets = new List<NetCookTargetContext>(NetCookMaxCaptureTargets);
+                List<NetCookTargetContext> discoveredTargets = new List<NetCookTargetContext>(cookBuildComponents.Count * 4);
                 HashSet<string> discoveredKeys = new HashSet<string>();
                 HashSet<uint> discoveredCookerNetIds = new HashSet<uint>();
                 int inspectedEntities = 0;
                 int inspectedCookBuilds = 0;
                 int inspectedBurners = 0;
+                int skippedByDistance = 0;
 
                 try
                 {
                 for (int i = 0; i < cookBuildComponents.Count; i++)
                 {
-                    if (discoveredTargets.Count >= NetCookMaxCaptureScanTargets)
-                    {
-                        break;
-                    }
-
                     IntPtr cookBuildComponentObj = cookBuildComponents[i];
                     if (cookBuildComponentObj == IntPtr.Zero)
                     {
@@ -7394,6 +7847,7 @@ namespace HeartopiaMod
                     }
                     if (hasOwnerPosition && Vector3.Distance(scanOrigin, ownerPosition) > maxScanDistance)
                     {
+                        skippedByDistance++;
                         continue;
                     }
                     if (!hasOwnerPosition)
@@ -7439,11 +7893,6 @@ namespace HeartopiaMod
                     {
                     for (int entryIndex = 0; entryIndex < burnerEntries.Count; entryIndex++)
                     {
-                        if (discoveredTargets.Count >= NetCookMaxCaptureScanTargets)
-                        {
-                            break;
-                        }
-
                         IntPtr entryObj = burnerEntries[entryIndex];
                         if (entryObj == IntPtr.Zero)
                         {
@@ -7451,9 +7900,7 @@ namespace HeartopiaMod
                         }
 
                         inspectedBurners++;
-                        if (!this.TryGetMonoUInt64Member(entryObj, "Key", out ulong levelObjectNetId)
-                            && !this.TryGetMonoUInt64Member(entryObj, "key", out levelObjectNetId)
-                            && !this.TryGetMonoUInt64Member(entryObj, "_key", out levelObjectNetId))
+                        if (!this.TryGetNetCookBurnerMapEntryKey(entryObj, out ulong levelObjectNetId))
                         {
                             continue;
                         }
@@ -7466,28 +7913,12 @@ namespace HeartopiaMod
                             continue;
                         }
 
-                        // Homeland stoves key _cookBurnerMap with the packed (scriptId<<32)|owner wire lo,
-                        // but PUBLIC/WORLD cookers (town square stove) use SMALL unpacked ids. The old
-                        // `<= uint.MaxValue` guard dropped every town burner -> "no nearby burners".
-                        // IMPORTANT: while the burner is IDLE its CookingComponentData.levelObjectNetId is
-                        // a bare owner netId placeholder (scriptId=0) — commands sent with it are silently
-                        // rejected (mass cook stuck phase=2/Idle, mini-game relief missed). The REAL wire
-                        // lo during cooking is (1<<32)|owner, confirmed live via the OnUpdateCookerStatus
-                        // detour. Compose it instead of trusting the idle placeholder.
-                        if (levelObjectNetId <= uint.MaxValue)
+                        // _cookBurnerMap keys are packed LevelObjectId values (scriptId<<32)|owner.
+                        // Keep a packed key as the command LevelObjectNetId. A genuinely small key
+                        // takes the same burner's packed data lo; otherwise skip. Do not invent script id 1.
+                        if (!this.TryResolveNetCookCaptureWireLevelObjectId(levelObjectNetId, cookingComponentObj, out levelObjectNetId))
                         {
-                            if (!this.TryGetNetCookCookingComponentDataLevelObjectNetId(cookingComponentObj, out ulong dataLevelObjectNetId)
-                                || dataLevelObjectNetId == 0UL)
-                            {
-                                continue;
-                            }
-
-                            ulong wireLevelObjectNetId = dataLevelObjectNetId <= uint.MaxValue
-                                ? ComposeNetCookLevelObjectId((uint)dataLevelObjectNetId, 1)
-                                : dataLevelObjectNetId;
-                            this.NetCookDiagLog("capture: world-cooker burner accepted mapKey=" + levelObjectNetId
-                                + " dataLo=" + dataLevelObjectNetId + " wireLo=" + wireLevelObjectNetId);
-                            levelObjectNetId = wireLevelObjectNetId;
+                            continue;
                         }
 
                         if (!this.TryGetNetCookCookingComponentEntityNetId(cookingComponentObj, out uint burnerCookerNetId) || burnerCookerNetId == 0U)
@@ -7546,7 +7977,9 @@ namespace HeartopiaMod
 
                 if (discoveredTargets.Count <= 0)
                 {
-                    status = "Cook-build component scan found no nearby burners.";
+                    status = "Cook-build component scan found no nearby burners (builds=" + inspectedCookBuilds
+                        + " outsideRadius=" + skippedByDistance
+                        + " origin=" + scanOrigin.ToString("F1") + ").";
                     return false;
                 }
 
@@ -7559,7 +7992,7 @@ namespace HeartopiaMod
 
                 HashSet<string> seenTargets = new HashSet<string>();
                 HashSet<uint> seenCookerNetIds = new HashSet<uint>();
-                for (int i = 0; i < discoveredTargets.Count && targets.Count < NetCookMaxCaptureScanTargets; i++)
+                for (int i = 0; i < discoveredTargets.Count; i++)
                 {
                     NetCookTargetContext target = discoveredTargets[i];
                     if (target.CookerType <= 0)
@@ -7589,7 +8022,6 @@ namespace HeartopiaMod
 
                 this.RemoveNetCookDuplicateLevelObjectTargets(targets);
                 this.SortNetCookTargetsByDistanceFromScanOrigin(targets);
-                this.TrimNetCookTargetsToClosest(targets, "stove(s)");
                 this.RegisterNetCookTargets(targets);
                 status = "Captured " + targets.Count + " stove(s) from cook-build registry within " + maxScanDistance.ToString("F0") + "m.";
                 this.NetCookLog("Cook-build registry scan entities=" + inspectedEntities + " cookBuilds=" + inspectedCookBuilds + " burners=" + inspectedBurners + " selectedStatic=" + desiredCookerStaticId + " selectedType=" + desiredCookerType + " discovered=" + discoveredTargets.Count + " kept=" + targets.Count + ".");
@@ -7631,7 +8063,11 @@ namespace HeartopiaMod
                 // Carry the poll-failure streak over so the clone's first status failure is not logged
                 // again as a fresh one.
                 StatusPollFailStreak = source.StatusPollFailStreak,
-                LastStatusPollFailDetails = source.LastStatusPollFailDetails
+                LastStatusPollFailDetails = source.LastStatusPollFailDetails,
+                // The cook identity is event-derived, not capture-derived: carry what the source
+                // knows (registry copies), fresh assist objects reset it (SyncNetCookAssistWatchList).
+                KnownCookNetId = source.KnownCookNetId,
+                KnownCookAt = source.KnownCookAt
             };
         }
 
@@ -8111,11 +8547,6 @@ namespace HeartopiaMod
 
                 for (int i = 0; i < cookBuildComponents.Count; i++)
                 {
-                    if (targets.Count >= NetCookMaxCaptureTargets)
-                    {
-                        break;
-                    }
-
                     IntPtr cookBuildComponentObj = cookBuildComponents[i];
                     if (cookBuildComponentObj == IntPtr.Zero)
                     {
@@ -8191,11 +8622,6 @@ namespace HeartopiaMod
                         {
                         for (int entryIndex = 0; entryIndex < burnerEntries.Count; entryIndex++)
                         {
-                            if (targets.Count >= NetCookMaxCaptureTargets)
-                            {
-                                break;
-                            }
-
                             IntPtr entryObj = burnerEntries[entryIndex];
                             if (entryObj == IntPtr.Zero)
                             {
@@ -8203,9 +8629,7 @@ namespace HeartopiaMod
                             }
 
                             ulong levelObjectNetId = 0UL;
-                            if (!this.TryGetMonoUInt64Member(entryObj, "Key", out levelObjectNetId)
-                                && !this.TryGetMonoUInt64Member(entryObj, "key", out levelObjectNetId)
-                                && !this.TryGetMonoUInt64Member(entryObj, "_key", out levelObjectNetId))
+                            if (!this.TryGetNetCookBurnerMapEntryKey(entryObj, out levelObjectNetId))
                             {
                                 AddNetCookScanDebugSample(debugSamples, "burnerMap owner=" + ownerCookBuildNetId + " entry=" + entryIndex + " rejected missing levelObject key");
                                 continue;
@@ -8227,25 +8651,11 @@ namespace HeartopiaMod
                                 continue;
                             }
 
-                            // Small map key = public/world cooker (see the GetComponents path note).
-                            // Idle data lo is a bare owner placeholder — compose the real wire lo
-                            // (1<<32)|owner instead (confirmed via the OnUpdateCookerStatus detour).
-                            if (levelObjectNetId <= uint.MaxValue)
+                            if (!this.TryResolveNetCookCaptureWireLevelObjectId(levelObjectNetId, cookingComponentObj, out levelObjectNetId))
                             {
-                                if (!this.TryGetNetCookCookingComponentDataLevelObjectNetId(cookingComponentObj, out ulong dataLevelObjectNetId)
-                                    || dataLevelObjectNetId == 0UL)
-                                {
-                                    skippedOwnerLevelObjectId++;
-                                    AddNetCookScanDebugSample(debugSamples, "burnerMap owner=" + ownerCookBuildNetId + " burner=" + burnerCookerNetId + " rejected owner-levelObject id=" + levelObjectNetId);
-                                    continue;
-                                }
-
-                                ulong wireLevelObjectNetId = dataLevelObjectNetId <= uint.MaxValue
-                                    ? ComposeNetCookLevelObjectId((uint)dataLevelObjectNetId, 1)
-                                    : dataLevelObjectNetId;
-                                this.NetCookDiagLog("capture: world-cooker burner accepted (entity-scan) mapKey=" + levelObjectNetId
-                                    + " dataLo=" + dataLevelObjectNetId + " wireLo=" + wireLevelObjectNetId);
-                                levelObjectNetId = wireLevelObjectNetId;
+                                skippedOwnerLevelObjectId++;
+                                AddNetCookScanDebugSample(debugSamples, "burnerMap owner=" + ownerCookBuildNetId + " burner=" + burnerCookerNetId + " rejected unpacked levelObject id");
+                                continue;
                             }
 
                             int targetCookerType = 0;
@@ -8357,11 +8767,6 @@ namespace HeartopiaMod
                 {
                 for (int i = 0; i < cookingComponents.Count; i++)
                 {
-                    if (targets.Count >= NetCookMaxCaptureTargets)
-                    {
-                        break;
-                    }
-
                     IntPtr cookingComponentObj = cookingComponents[i];
                     if (cookingComponentObj == IntPtr.Zero)
                     {
@@ -8400,15 +8805,10 @@ namespace HeartopiaMod
                         AddNetCookScanDebugSample(debugSamples, "direct burner=" + burnerCookerNetId + " rejected missing levelObject id");
                         continue;
                     }
-                    // Small data lo = idle public/world cooker placeholder (bare owner netId, scriptId=0).
-                    // The real wire lo during cooking is (1<<32)|owner (confirmed via the
-                    // OnUpdateCookerStatus detour) — compose it, don't send the placeholder.
                     if (levelObjectNetId <= uint.MaxValue)
                     {
-                        ulong wireLevelObjectNetId = ComposeNetCookLevelObjectId((uint)levelObjectNetId, 1);
-                        this.NetCookDiagLog("capture: world-cooker burner accepted (direct) burner=" + burnerCookerNetId
-                            + " dataLo=" + levelObjectNetId + " wireLo=" + wireLevelObjectNetId);
-                        levelObjectNetId = wireLevelObjectNetId;
+                        AddNetCookScanDebugSample(debugSamples, "direct burner=" + burnerCookerNetId + " rejected unpacked levelObject id=" + levelObjectNetId);
+                        continue;
                     }
 
                     int targetCookerType = 0;
@@ -8543,11 +8943,6 @@ namespace HeartopiaMod
 
             for (int seedIndex = 0; seedIndex < seeds.Count; seedIndex++)
             {
-                if (targets.Count >= NetCookMaxCaptureTargets)
-                {
-                    break;
-                }
-
                 uint seedOwnerNetId = seeds[seedIndex];
                 if (seedOwnerNetId == 0U)
                 {
@@ -8558,11 +8953,6 @@ namespace HeartopiaMod
                 long end = (long)seedOwnerNetId + ownerNetIdProbeWindow;
                 for (long ownerCandidate = start; ownerCandidate <= end; ownerCandidate++)
                 {
-                    if (targets.Count >= NetCookMaxCaptureTargets)
-                    {
-                        break;
-                    }
-
                     uint ownerCookBuildNetId = (uint)ownerCandidate;
                     if (!inspectedOwnerNetIds.Add(ownerCookBuildNetId))
                     {
@@ -8682,11 +9072,6 @@ namespace HeartopiaMod
             const int maxLikelyCookBurnerScriptId = 16;
             for (int scriptId = 1; scriptId <= maxLikelyCookBurnerScriptId; scriptId++)
             {
-                if (targets.Count >= NetCookMaxCaptureTargets)
-                {
-                    break;
-                }
-
                 ulong levelObjectNetId = ComposeNetCookLevelObjectId(ownerCookBuildNetId, scriptId);
                 if (!this.TryResolveNetCookBurnerFromCookBuildAuraMono(ownerCookBuildNetId, levelObjectNetId, out uint burnerCookerNetId, out int targetStaticId, out int targetCookerType, out _)
                     || burnerCookerNetId == 0U)
@@ -8776,6 +9161,109 @@ namespace HeartopiaMod
             return (uint)(levelObjectNetId & 0xFFFFFFFFUL);
         }
 
+        private bool TryGetNetCookBurnerMapEntryKey(IntPtr entryObj, out ulong levelObjectNetId)
+        {
+            return this.TryGetNetCookPackedUInt64Member(entryObj, "Key", out levelObjectNetId)
+                || this.TryGetNetCookPackedUInt64Member(entryObj, "key", out levelObjectNetId)
+                || this.TryGetNetCookPackedUInt64Member(entryObj, "_key", out levelObjectNetId);
+        }
+
+        // Packed map keys stay the command LevelObjectNetId. A leftover unpacked key may take
+        // the same burner's packed data lo; otherwise the burner is skipped. Script id 1 is
+        // never invented here — putitem cooking ids are stove-specific.
+        private bool TryResolveNetCookCaptureWireLevelObjectId(ulong mapKey, IntPtr cookingComponentObj, out ulong wireLevelObjectNetId)
+        {
+            wireLevelObjectNetId = 0UL;
+            if (mapKey == 0UL)
+            {
+                return false;
+            }
+
+            if (mapKey > uint.MaxValue)
+            {
+                wireLevelObjectNetId = mapKey;
+                return true;
+            }
+
+            if (cookingComponentObj != IntPtr.Zero
+                && this.TryGetNetCookCookingComponentDataLevelObjectNetId(cookingComponentObj, out ulong dataLevelObjectNetId)
+                && dataLevelObjectNetId > uint.MaxValue)
+            {
+                wireLevelObjectNetId = dataLevelObjectNetId;
+                return true;
+            }
+
+            return false;
+        }
+
+        private bool TryGetNetCookPackedUInt64Member(IntPtr obj, string memberName, out ulong value)
+        {
+            value = 0UL;
+            if (obj == IntPtr.Zero || string.IsNullOrEmpty(memberName))
+            {
+                return false;
+            }
+
+            if (!this.TryGetMonoObjectMember(obj, memberName, out IntPtr boxed) || boxed == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            uint pin = AuraMonoPinNew(boxed);
+            try
+            {
+                return this.TryUnboxNetCookPackedLevelObjectId(boxed, out value);
+            }
+            finally
+            {
+                AuraMonoPinFree(pin);
+            }
+        }
+
+        // Cook lo keys, CookingComponentData.levelObjectNetId, and LevelObject.netId are
+        // System.UInt64 or LevelObjectId. Unbox those as 8 bytes. Do not go through
+        // TryReadMonoUnsignedIntegral: that path returns the low dword whenever it is nonzero.
+        private unsafe bool TryUnboxNetCookPackedLevelObjectId(IntPtr boxed, out ulong value)
+        {
+            value = 0UL;
+            if (boxed == IntPtr.Zero || auraMonoObjectUnbox == null || auraMonoObjectGetClass == null
+                || !this.TryAuraMonoBoxedIsValueType(boxed))
+            {
+                return false;
+            }
+
+            IntPtr klass = auraMonoObjectGetClass(boxed);
+            if (klass == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            string className = auraMonoClassGetName != null
+                ? (Marshal.PtrToStringAnsi(auraMonoClassGetName(klass)) ?? string.Empty)
+                : string.Empty;
+
+            IntPtr raw = auraMonoObjectUnbox(boxed);
+            if (raw == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            if (string.Equals(className, "UInt64", StringComparison.Ordinal)
+                || string.Equals(className, "LevelObjectId", StringComparison.Ordinal))
+            {
+                value = *(ulong*)raw;
+                return true;
+            }
+
+            if (string.Equals(className, "UInt32", StringComparison.Ordinal))
+            {
+                value = *(uint*)raw;
+                return true;
+            }
+
+            return false;
+        }
+
         private bool TryGetNetCookCookingComponentEntityNetId(IntPtr cookingComponentObj, out uint burnerCookerNetId)
         {
             burnerCookerNetId = 0U;
@@ -8835,9 +9323,9 @@ namespace HeartopiaMod
                 return false;
             }
 
-            return this.TryGetMonoUInt64Member(componentDataObj, "levelObjectNetId", out levelObjectNetId)
-                || this.TryGetMonoUInt64Member(componentDataObj, "LevelObjectNetId", out levelObjectNetId)
-                || this.TryGetMonoUInt64Member(componentDataObj, "_levelObjectNetId", out levelObjectNetId);
+            return this.TryGetNetCookPackedUInt64Member(componentDataObj, "levelObjectNetId", out levelObjectNetId)
+                || this.TryGetNetCookPackedUInt64Member(componentDataObj, "LevelObjectNetId", out levelObjectNetId)
+                || this.TryGetNetCookPackedUInt64Member(componentDataObj, "_levelObjectNetId", out levelObjectNetId);
         }
 
         private bool TryResolveNetCookContextFromCurrentTarget(out uint cookerNetId, out int cookerStaticId, out int cookerType, out ulong levelObjectNetId, out string status)
@@ -8982,11 +9470,11 @@ namespace HeartopiaMod
                     }
 
                     ulong levelObjectNetId = 0UL;
-                    if (!this.TryGetMonoUInt64Member(levelObjectObj, "netId", out levelObjectNetId) || levelObjectNetId == 0UL)
+                    if (!this.TryGetNetCookPackedUInt64Member(levelObjectObj, "netId", out levelObjectNetId) || levelObjectNetId == 0UL)
                     {
-                        if (!this.TryGetMonoUInt64Member(entryObj, "Key", out levelObjectNetId)
-                            && !this.TryGetMonoUInt64Member(entryObj, "key", out levelObjectNetId)
-                            && !this.TryGetMonoUInt64Member(entryObj, "_key", out levelObjectNetId))
+                        if (!this.TryGetNetCookPackedUInt64Member(entryObj, "Key", out levelObjectNetId)
+                            && !this.TryGetNetCookPackedUInt64Member(entryObj, "key", out levelObjectNetId)
+                            && !this.TryGetNetCookPackedUInt64Member(entryObj, "_key", out levelObjectNetId))
                         {
                             continue;
                         }
@@ -9546,6 +10034,32 @@ namespace HeartopiaMod
             }
         }
 
+        private bool netCookScanOriginCompared;
+
+        // One unconditional line when Capture Stoves finds nothing. Stage-by-stage detail stays on
+        // NetCookCaptureLog, which is silent unless MasterLogNetCook or Status Diagnostics is on.
+        private void LogNetCookCaptureFailure(string status)
+        {
+            string originNote = "origin unavailable";
+            try
+            {
+                if (this.TryGetNetCookScanOrigin(out Vector3 origin, out string originStatus) && IsFiniteVector(origin))
+                {
+                    originNote = originStatus + " " + origin.ToString("F1");
+                }
+                else if (!string.IsNullOrEmpty(originStatus))
+                {
+                    originNote = originStatus;
+                }
+            }
+            catch
+            {
+            }
+
+            this.NetCookHookLog("Capture failed: " + status + " | " + originNote);
+            this.NetCookDiagLog("capture: Capture failed: " + status);
+        }
+
         private bool TryGetNetCookScanOrigin(out Vector3 origin, out string status)
         {
             origin = Vector3.zero;
@@ -9553,29 +10067,90 @@ namespace HeartopiaMod
 
             try
             {
-                GameObject player = GetPlayer();
-                if (player != null && player.transform != null)
+                // Find("p_player_skeleton(Clone)") is the first active match. Remote players share
+                // that prefab name, so GetPlayer() is not a scan anchor. Device capture 14:25:03
+                // used skeleton origin (12.1, 24.9, 120.4) while the self Mono entity (the fps
+                // watchdog anchor) was (56.9, 21.1, 117.9). All 51 cookers sat 53-57m from the
+                // stranger and the 30m cull dropped every one. TryGetLocalPlayerPosition is not
+                // used here: its camera fallback would skip the verified skeleton and still report
+                // a self origin.
+                if (this.TryGetNoclipSelfAnchorPose(out origin, out _, out _, out string anchorSource)
+                    && IsFiniteVector(origin)
+                    && origin != Vector3.zero)
                 {
-                    origin = player.transform.position;
-                    status = "Player origin";
+                    this.NoteNetCookScanOriginSkeletonMismatch(origin);
+                    status = "Self origin (" + anchorSource + ")";
                     return true;
+                }
+
+                GameObject verified = this.GetVerifiedLocalPlayerSkeleton();
+                if (verified != null && verified.transform != null)
+                {
+                    origin = verified.transform.position;
+                    if (IsFiniteVector(origin) && origin != Vector3.zero)
+                    {
+                        status = "Verified skeleton origin";
+                        return true;
+                    }
                 }
 
                 Camera mainCamera = Camera.main;
                 if (mainCamera != null && mainCamera.transform != null)
                 {
                     origin = mainCamera.transform.position;
-                    status = "Camera origin";
-                    return true;
+                    if (IsFiniteVector(origin) && origin != Vector3.zero)
+                    {
+                        status = "Camera origin";
+                        return true;
+                    }
                 }
 
-                status = "Player and camera unavailable.";
+                status = "Self pose and camera unavailable.";
                 return false;
             }
             catch (Exception ex)
             {
                 status = "Scan origin exception: " + ex.Message;
                 return false;
+            }
+        }
+
+        // Once per session: if the skeleton Find disagrees with the self entity, say so. That is
+        // the capture-radius miss (stranger skeleton shifts the 30m ball off the local player).
+        private void NoteNetCookScanOriginSkeletonMismatch(Vector3 selfOrigin)
+        {
+            if (this.netCookScanOriginCompared)
+            {
+                return;
+            }
+
+            this.netCookScanOriginCompared = true;
+            try
+            {
+                GameObject skeleton = GetPlayer();
+                if (skeleton == null || skeleton.transform == null)
+                {
+                    return;
+                }
+
+                Vector3 skeletonPos = skeleton.transform.position;
+                if (!IsFiniteVector(skeletonPos))
+                {
+                    return;
+                }
+
+                float gap = Vector3.Distance(selfOrigin, skeletonPos);
+                if (gap <= SkeletonSelfAgreementMeters)
+                {
+                    return;
+                }
+
+                this.NetCookHookLog("Capture origin is self entity " + selfOrigin.ToString("F1")
+                    + "; skeleton Find was " + skeletonPos.ToString("F1")
+                    + " (" + gap.ToString("F0") + "m away) and is not used.");
+            }
+            catch
+            {
             }
         }
 
@@ -9685,22 +10260,42 @@ namespace HeartopiaMod
             }
         }
 
+        private int netCookSelectedRecipeLabelId = int.MinValue;
+        private int netCookSelectedRecipeLabelGeneration = -1;
+        private string netCookSelectedRecipeLabelCached = "None";
+
+        // The header reads this every shell tick. The list is hundreds of dishes; the answer only
+        // changes when the selection or the recipe-cache generation does.
         private string GetNetCookSelectedRecipeLabel()
         {
-            if (this.netCookRecipeId <= 0)
+            if (this.netCookSelectedRecipeLabelId == this.netCookRecipeId
+                && this.netCookSelectedRecipeLabelGeneration == this.netCookRecipeListGeneration)
             {
-                return "None";
+                return this.netCookSelectedRecipeLabelCached;
             }
 
-            for (int i = 0; i < this.netCookRecipeEntries.Count; i++)
+            string label;
+            if (this.netCookRecipeId <= 0)
             {
-                if (this.netCookRecipeEntries[i].Key == this.netCookRecipeId)
+                label = "None";
+            }
+            else
+            {
+                label = "Recipe " + this.netCookRecipeId;
+                for (int i = 0; i < this.netCookRecipeEntries.Count; i++)
                 {
-                    return this.netCookRecipeEntries[i].Value;
+                    if (this.netCookRecipeEntries[i].Key == this.netCookRecipeId)
+                    {
+                        label = this.netCookRecipeEntries[i].Value;
+                        break;
+                    }
                 }
             }
 
-            return "Recipe " + this.netCookRecipeId;
+            this.netCookSelectedRecipeLabelId = this.netCookRecipeId;
+            this.netCookSelectedRecipeLabelGeneration = this.netCookRecipeListGeneration;
+            this.netCookSelectedRecipeLabelCached = label;
+            return label;
         }
 
         private bool IsNetCookRecipeCompatibleWithCurrentCooker(out string status)
@@ -10040,6 +10635,11 @@ namespace HeartopiaMod
 
         private bool TryComputeNetCookMaxQuantity(int recipeId, bool includeWarehouse, out int maxQuantity)
         {
+            return this.TryComputeNetCookMaxQuantity(recipeId, includeWarehouse, false, out maxQuantity);
+        }
+
+        private bool TryComputeNetCookMaxQuantity(int recipeId, bool includeWarehouse, bool useStockSnapshot, out int maxQuantity)
+        {
             maxQuantity = 0;
             if (recipeId <= 0)
             {
@@ -10081,10 +10681,23 @@ namespace HeartopiaMod
             }
 
             Dictionary<int, int> totalsByStaticId = new Dictionary<int, int>();
-            this.AggregateNetCookIngredientCounts(NetCookBackpackStorageType, totalsByStaticId, strictUnderFive, strictExempt);
-            if (includeWarehouse)
+            if (useStockSnapshot)
             {
-                this.AggregateNetCookIngredientCounts(NetCookWarehouseStorageType, totalsByStaticId, strictUnderFive, strictExempt);
+                // Cookable filter only. The live cook path keeps the per-call bag read below.
+                if (!this.netCookCookableStockReady)
+                {
+                    return false;
+                }
+
+                this.FoldNetCookCookableStock(totalsByStaticId, strictUnderFive, strictExempt);
+            }
+            else
+            {
+                this.AggregateNetCookIngredientCounts(NetCookBackpackStorageType, totalsByStaticId, strictUnderFive, strictExempt);
+                if (includeWarehouse)
+                {
+                    this.AggregateNetCookIngredientCounts(NetCookWarehouseStorageType, totalsByStaticId, strictUnderFive, strictExempt);
+                }
             }
 
             this.BuildNetCookDemands(requirements, out Dictionary<int, int> specificPerDish, out Dictionary<int, int> categoryPerDish);
@@ -10537,6 +11150,186 @@ namespace HeartopiaMod
             }
             catch
             {
+            }
+        }
+
+        // One bag (and, when Move Ingredients is on, one warehouse) read for a whole cookable
+        // sweep. Held as managed counts only — never a MonoObject* — so later recipes in the
+        // sweep do not call GetAllItem again. Star is filled only for the strict under-five
+        // preference; otherwise it stays 0 and the fold does not drop stacks.
+        private struct NetCookCookableStockStack
+        {
+            public int StaticId;
+            public int Count;
+            public int Star;
+        }
+
+        private readonly List<NetCookCookableStockStack> netCookCookableStockStacks = new List<NetCookCookableStockStack>(256);
+        private bool netCookCookableStockReady;
+        private bool netCookCookableStockForSweep;
+        private bool netCookCookableCaptureSpentFrame;
+
+        private void InvalidateNetCookCookableStock()
+        {
+            this.netCookCookableStockReady = false;
+            this.netCookCookableStockForSweep = false;
+            this.netCookCookableStockStacks.Clear();
+        }
+
+        private bool TryCaptureNetCookCookableStock(bool includeWarehouse, bool strictUnderFive)
+        {
+            this.netCookCookableStockStacks.Clear();
+            this.netCookCookableStockReady = false;
+            this.netCookCookableStockForSweep = false;
+            if (!this.TryAppendNetCookCookableStock(NetCookBackpackStorageType, strictUnderFive))
+            {
+                this.netCookCookableStockStacks.Clear();
+                return false;
+            }
+
+            if (includeWarehouse && !this.TryAppendNetCookCookableStock(NetCookWarehouseStorageType, strictUnderFive))
+            {
+                this.netCookCookableStockStacks.Clear();
+                return false;
+            }
+
+            this.netCookCookableStockReady = true;
+            this.netCookCookableStockForSweep = true;
+            this.netCookCookableCaptureSpentFrame = true;
+            return true;
+        }
+
+        private void FoldNetCookCookableStock(Dictionary<int, int> totalsByStaticId, bool strictUnderFive, HashSet<int> strictExemptStaticIds)
+        {
+            if (totalsByStaticId == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < this.netCookCookableStockStacks.Count; i++)
+            {
+                NetCookCookableStockStack stack = this.netCookCookableStockStacks[i];
+                if (stack.StaticId <= 0 || stack.Count <= 0)
+                {
+                    continue;
+                }
+
+                if (strictUnderFive
+                    && stack.StaticId != NetCookUniversalIngredientStaticId
+                    && (strictExemptStaticIds == null || !strictExemptStaticIds.Contains(stack.StaticId))
+                    && stack.Star >= 5)
+                {
+                    continue;
+                }
+
+                if (totalsByStaticId.TryGetValue(stack.StaticId, out int existing))
+                {
+                    totalsByStaticId[stack.StaticId] = existing + stack.Count;
+                }
+                else
+                {
+                    totalsByStaticId[stack.StaticId] = stack.Count;
+                }
+            }
+        }
+
+        private unsafe bool TryAppendNetCookCookableStock(int storageType, bool readStar)
+        {
+            try
+            {
+                if (!this.TryResolveAuraMonoModule("XDTGameSystem.GameplaySystem.BackPack.BackPackSystem", out IntPtr backPackSystemObj)
+                    || backPackSystemObj == IntPtr.Zero
+                    || auraMonoObjectGetClass == null
+                    || auraMonoRuntimeInvoke == null)
+                {
+                    return false;
+                }
+
+                IntPtr backPackClass = auraMonoObjectGetClass(backPackSystemObj);
+                IntPtr getAllItemMethod = this.FindAuraMonoMethodOnHierarchy(backPackClass, "GetAllItem", 1);
+                bool needsStorageType = true;
+                if (getAllItemMethod == IntPtr.Zero)
+                {
+                    getAllItemMethod = this.FindAuraMonoMethodOnHierarchy(backPackClass, "GetAllItem", 0);
+                    needsStorageType = false;
+                }
+
+                if (getAllItemMethod == IntPtr.Zero)
+                {
+                    return false;
+                }
+
+                IntPtr exc = IntPtr.Zero;
+                IntPtr itemListObj;
+                int storageTypeValue = storageType;
+                if (needsStorageType)
+                {
+                    IntPtr* args = stackalloc IntPtr[1];
+                    args[0] = (IntPtr)(&storageTypeValue);
+                    itemListObj = auraMonoRuntimeInvoke(getAllItemMethod, backPackSystemObj, (IntPtr)args, ref exc);
+                }
+                else
+                {
+                    itemListObj = auraMonoRuntimeInvoke(getAllItemMethod, backPackSystemObj, IntPtr.Zero, ref exc);
+                }
+
+                if (exc != IntPtr.Zero || itemListObj == IntPtr.Zero)
+                {
+                    return false;
+                }
+
+                List<IntPtr> items = new List<IntPtr>(128);
+                List<uint> itemPins = new List<uint>(128);
+                bool enumerated = this.TryEnumerateAuraMonoCollectionItems(itemListObj, items, itemPins);
+                try
+                {
+                    if (!enumerated)
+                    {
+                        return false;
+                    }
+
+                    for (int i = 0; i < items.Count; i++)
+                    {
+                        IntPtr itemObj = items[i];
+                        if (itemObj == IntPtr.Zero
+                            || (this.TryGetDirectBackpackItemIsLocked(itemObj, out bool isLocked) && isLocked)
+                            || !this.TryGetDirectBackpackItemStaticId(itemObj, out int staticId)
+                            || staticId <= 0)
+                        {
+                            continue;
+                        }
+
+                        if (!this.TryGetDirectBackpackItemCount(itemObj, out int count) || count <= 0)
+                        {
+                            count = 1;
+                        }
+
+                        int star = 0;
+                        if (readStar
+                            && this.TryGetDirectBackpackItemNetId(itemObj, out uint stackNetId)
+                            && this.TryResolveAutoSellMonoItemStar(stackNetId, itemObj, string.Empty, Math.Max(1, count), out int starRate))
+                        {
+                            star = starRate;
+                        }
+
+                        this.netCookCookableStockStacks.Add(new NetCookCookableStockStack
+                        {
+                            StaticId = staticId,
+                            Count = count,
+                            Star = star,
+                        });
+                    }
+
+                    return true;
+                }
+                finally
+                {
+                    FreeAuraMonoPins(itemPins);
+                }
+            }
+            catch
+            {
+                return false;
             }
         }
 
@@ -11480,6 +12273,12 @@ namespace HeartopiaMod
             // successful status read by the TryGetNetCookTargetCookingStatus wrapper.
             public int StatusPollFailStreak;
             public string LastStatusPollFailDetails;
+            // Friends-only assist gate (netCookAssistFriendsOnly): the netId of the player cooking on
+            // this stove, as identified by UpdateCookingStatusEvent (data.OwnerNetId @60 — the COOK,
+            // NOT the stove/plot owner). 0 = unknown (no event seen yet, or the component-removed
+            // reset cleared it) and the assist gate skips the stove. KnownCookAt is the stamp time.
+            public uint KnownCookNetId;
+            public float KnownCookAt = -999f;
         }
 
         private sealed class NetCookRegisteredWorldCooker

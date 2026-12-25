@@ -170,7 +170,6 @@ namespace HeartopiaMod
             public int keyFurnitureLightsOn;
             public int keyFurnitureLightsOff;
             public float noclipSpeed;
-            public float noclipBoostMultiplier;
             public float areaLoadDelay;
             public float auraCollectWaitTimeout;
             // Foraging: min real-time seconds between Aura Farm teleports (0-10, 0 = off).
@@ -196,7 +195,8 @@ namespace HeartopiaMod
             // haul. Land only; underwater summons are rejected by the server.
             public bool farmWalkUseVehicleEnabled;
             public bool farmWalkVehicleFixEnabled;
-            public float farmWalkVehicleMinDistance;
+            // 0 is legal now (floor = 0). -1 = absent from older configs (load falls back to 50).
+            public float farmWalkVehicleMinDistance = -1f;
             // Distance from the destination at which the driver gets out. 0 = never (proximity).
             // -1 = absent from older configs (load falls back to 10).
             public float farmWalkVehicleDismountDistance = -1f;
@@ -279,6 +279,7 @@ namespace HeartopiaMod
             public bool wildAnimalFeedSkipFiveStarFood = true;
             public bool wildAnimalFeedSkipRareFood = true;
             public bool wildAnimalFeedSkipEgg = true;
+            public bool wildAnimalFeedPreferSimpleFood = true;
             public bool autoLikeOwnHome;
             public bool craftDirectSendEnabled;
             public bool interactObstacleBypassEnabled;
@@ -407,7 +408,7 @@ namespace HeartopiaMod
             public float bubbleBubblesPerMinute;
             public bool bubbleSpawnAtPlayerEnabled;
             public bool autoBubbleCollectEnabled;
-            public float autoBubbleCollectRadius = 10f; // 0 = unlimited, default 10m
+            public float autoBubbleCollectRadius = 3f; // fixed at AutoBubbleCollectRadiusMeters; load ignores the saved value
             public float petFeedScanRadiusMeters;
             public bool petFeedSkipRareFood = true;
             public string petFeedFoodByPet;
@@ -417,6 +418,9 @@ namespace HeartopiaMod
             // netCookAutoAssist; this key is always written back as false (see HeartopiaComplete.Config.cs).
             public bool netCookMiniGameOnly;
             public bool netCookAutoAssist;
+            // Friends-only assist gate. Defaults true: a config saved before the key existed (the
+            // element is missing) loads as ON — assist helps friends only.
+            public bool netCookAssistFriendsOnly = true;
             public bool netCookMoveIngredients;
             public bool netCookRememberStoves;
             public bool netCookSlotManualMode;
@@ -462,6 +466,10 @@ namespace HeartopiaMod
             public float locationsEmptyWaitSeconds = -1f;
             // -1 = absent → default 3. Post-arrive pause before empty scans count (0–10).
             public float locationsSettleGraceSeconds = -1f;
+            // -1 = absent → default 2.5. Flat metres at which the route stops the walk (0–8). 0 is real.
+            public float locationsArriveDistanceMeters = -1f;
+            // -1 = absent → default 6. A walker that already stopped still counts inside this (1.5–12).
+            public float locationsWalkerEndAcceptMeters = -1f;
             // Start Gather Locations at the nearest flattened spot (on) or at index 0 (off).
             public bool locationsStartNearest = true;
             public float autoFishReelMaxDuration = -1f;
@@ -470,14 +478,8 @@ namespace HeartopiaMod
             public float insectCatchCooldown;
             public float insectScanRange;
             public int insectBatchSize = 3;
-            public bool insectTeleportEnabled = true;
             public bool insectSpawnNearPlayerEnabled;
             public bool insectCatchPositionAheadEnabled;
-            public bool insectPauseTeleportOnTriggersEnabled;
-            public bool insectPauseTeleportOnRepairEnabled;
-            public bool insectPauseTeleportOnEatEnabled;
-            public float insectRepairTeleportPauseSeconds;
-            public float insectEatTeleportPauseSeconds;
             public bool insectsIgnoreAlert;
 
             // Combined Farming (CombinedFarmFeature). Negative/empty = "not in this file yet", so an
@@ -563,6 +565,11 @@ namespace HeartopiaMod
             public bool autoSellHideBagItems;
             public int autoSellSelectedStaticId;
             public int autoSellSelectedStar;
+            public bool autoSellSelectInsects;
+            public bool autoSellSelectFish;
+            public bool autoSellSelectBirds;
+            public bool autoSellSelectFood;
+            public int autoSellStarMax;
             public float autoSellInterval;
             public int autoSellScanSource;
             public bool autoSellFestivalTokensEnabled;
@@ -672,6 +679,9 @@ namespace HeartopiaMod
             public bool showRepairKitRadar;
             public bool showRepairKitAuraRadius;
             public bool showPetPoopRadar;
+            public bool showSnowPileRadar;
+            public bool showRolyPolyAcornRadar;
+            public bool showSantaTrailRadar;
             public bool showOtherPlayersRadar;
             // Enabled festival gather static ids (empty = none). Absent on old configs.
             public List<int> eventGatherRadarEnabledIds = new List<int>();
@@ -755,6 +765,19 @@ namespace HeartopiaMod
             // Once true, an empty LocationCategories list is intentional — do not re-seed Fishing.
             public bool locationsLegacyMigrated = false;
             public string Language = "en";
+            // Resort simulation auto-confirm (ResortSimulationAutoConfirmFeature.cs). Default true;
+            // old configs lacking the element keep this initializer.
+            public bool resortAutoConfirmPlacedEnabled = true;
+            public bool resortAutoConfirmLandEnabled = true;
+            // Resort simulation auto-repair (ResortSimulationAutoRepairFeature.cs). Default true;
+            // old configs lacking the element keep this initializer.
+            public bool resortAutoRepairEnabled = true;
+            // Guest-hotel auto-repair. Default false; a missing key stays false.
+            public bool resortAutoRepairGuestEnabled = false;
+            // Resort repair trigger percent of effective max. Default 0 = durability zero only.
+            public int resortAutoRepairTriggerPercent = 0;
+            // Resort shop catalog price sort (SimulationShopPriceSortFeature.cs). Default off.
+            public bool simulationShopPriceSortEnabled = false;
         }
 
     }

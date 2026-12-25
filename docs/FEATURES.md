@@ -1,6 +1,6 @@
 # Features Reference
 
-Complete feature catalog for **Bugtopia**. Works identically under MelonLoader and BepInEx (same `HeartopiaComplete` core). Menu toggled with **Insert** by default. Labels support en, es, zh-CN, pt-BR.
+Complete feature catalog for **Bugtopia** (BepInEx). Menu toggled with **Insert** by default. Labels support en, es, zh-CN, pt-BR.
 
 ---
 
@@ -62,7 +62,7 @@ Tab index **1** is unused in the main tab bar (historical gap).
 | Homeland Farm | Crop-box farming: auto farm, water/weed/harvest/sow/fertilize in radius, seed/fertilizer selection |
 | Pictures | Decrypt / re-encrypt `ScreenCapture` cache (Photo, Draw, …). Draw files get a color preview via game `ColorLut`; index maps kept in `Draw/.index/` |
 | Extras | Ice skating: network "Perfect Ice Skating" sequences (`IceSkatingSequenceFeature`) + real-time **Auto Ice Skating** bot (`AutoIceSkatingFeature`) |
-| Extra | Open Craft panel; **Clear Missed Calls** — empty the watch's missed-call list (`ClearMissedCallsFeature`); **Analog Move** gamepad-stick → character bridge (`MovementInputFeature`); **Furniture Lights** — radius slider + Turn ON/OFF for every light piece (campfires/lanterns) in the current house, whoever placed it (`FurnitureLightRadiusFeature`); hotkeys **Furniture Lights ON** / **Furniture Lights OFF**; **Carpet Stamp** — scan party carpets + send a single step-on/step-off (`CarpetStampFeature`) |
+| Extra | Open Craft panel; **Clear Missed Calls** — empty the watch's missed-call list (`ClearMissedCallsFeature`); **Analog Move** gamepad-stick → character bridge (`MovementInputFeature`); **Furniture Lights** — radius slider + Turn ON/OFF for every light piece (campfires/lanterns) in the current house, whoever placed it (`FurnitureLightRadiusFeature`); hotkeys **Furniture Lights ON** / **Furniture Lights OFF**; **Carpet Stamp** — scan party carpets + send a single step-on/step-off (`CarpetStampFeature`); **Resort Auto-Confirm** — confirm finished placed-object construction and land/area unlock (`ResortSimulationAutoConfirmFeature`); **Resort Auto-Repair** — repair every eligible damaged object in the current hotel (`ResortSimulationAutoRepairFeature`); **Resort Shop Price Sort** — sort the resort build shop by card price, unlocked first (`SimulationShopPriceSortFeature`) |
 
 **Hobby** (sidebar category immediately after New Features)
 
@@ -101,11 +101,13 @@ Inventory scan / sort / filter rules for these (and Auto Sell, Bag transfer, pet
 ### Risk marks
 
 A red **!** next to a row flags a setting with a high detection risk (see the menu risk review).
-Conditional: Auto Collect Bubbles (on, with a collect radius above 3 m or unlimited), Insects →
-Teleport (on), Noclip (speed × boost above 4.3 m/s,
+Conditional: Insects →
+Teleport (on), Noclip (speed above 4.3 m/s,
 the server's on-foot threshold), Custom Jump (on), Game Speed (above 1x), Stealth Foraging (on),
-Walk to Nodes (off), Auto Sell Interval (under 60 s), Homeland Farm Privacy Pause (under 10 m),
-Sea Clean radius (above 7 m). Kit helpers: `CreateUguiRiskMark` (checkbox gutter) and
+Walk to Nodes (off), Auto Sell Interval (under 60 s; slider minimum is 30 s), Homeland Farm Privacy Pause (under 10 m),
+Sea Clean radius (above 7 m; slider maximum is 7 m). Auto Collect Bubbles radius is fixed at 3 m.
+Later: when a Sea Fishing activity is active, collect bubbles on the ship (own anchor; not implemented).
+Kit helpers: `CreateUguiRiskMark` (checkbox gutter) and
 `CreateUguiRiskMarkAfterLabel` (trails a slider caption), both in `HeartopiaComplete.UguiKit.cs`.
 
 ### Game speed
@@ -210,8 +212,8 @@ mode**, so the mod's Pad Confirm / Cancel / Rotate / Move / Delete only doubled 
 - On foot: drives the game's own `PlayerMoveComponent` every frame through AuraMono (no Harmony
   patch — see [TECHNICAL.md](TECHNICAL.md) "anti-cheat surface cleanup"); `entity.position` feeds
   `TrySendSelfTransform`, so the server sees it like normal movement.
-- Movement: WASD, Space/Ctrl vertical, Shift = speed boost multiplier.
-- Speed and boost configurable; persisted in config.
+- Movement: WASD, Space/Ctrl vertical. Speed is the slider only.
+- Speed configurable; persisted in config.
 - Blocks normal character controller motion while active.
 - **Sync Position To Server** (toggle directly under Noclip, persisted, default **on**) — posts the
   driven transform at the game's own 20 Hz movement tick (`VehicleConst.VehicleMotionParam.MovementTickInterval`)
@@ -225,8 +227,7 @@ mode**, so the mod's Pad Confirm / Cancel / Rotate / Move / Delete only doubled 
     sender (`BasePlayerComponent.TrySendSelfTransform(false)`) — it posts only on a real change, so
     there are no duplicate packets when the player tick already sent this frame, plus one forced post
     on release. Note the server's on-foot threshold is `SpeedThresholdWalk` (**4.3**). The speed
-    slider goes down to 3, and the Noclip row shows a red **!** while speed × boost is above 4.3
-    (the boost multiplier applies while Shift / a gamepad shoulder button is held).
+    slider goes down to 3, and the Noclip row shows a red **!** while speed is above 4.3.
   - Off = the mod posts nothing extra while noclip drives. On foot the game's own poster still
     sends the driven position, so the server sees the flight either way; only in a vehicle is the
     poster parked, and there the position arrives as one jump on release.
@@ -1142,6 +1143,8 @@ Classic **radar-driven teleport farm**:
 
 Status strings: `IDLE`, `TELEPORTING...`, `GATHERING...`, etc.
 
+The Foraging page has its own "Stop when private town ends" switch, default on and forgotten on restart (not in config); turning it off leaves foraging running when the private town ends.
+
 #### Stealth Foraging
 
 Optional companion toggle in **Foraging → SETTINGS** (persisted, default off, `StealthForagingFeature.cs`).
@@ -1382,13 +1385,19 @@ longer exposes start/stop, category lists, or custom-spot save controls — only
   category is editable the same way. Reorder controls are **hidden while the route is running**.
 - **Start at nearest spot** (toggle, default on): Start opens at the nearest flattened spot to the
   player; off starts at index 0 (first spot of the first enabled category).
+- The Gather Locations page has its own "Stop when private town ends" switch, default on and forgotten on restart (not in config); turning it off leaves Gather Locations running when the private town ends.
 - **Start Locations** does not flip Fish / Insect / Bird on — those farms must already be enabled.
   At each stop the already-running farms work the area; when every **currently scanning** farm
   (Combined Farm skips suspended slices) has gone through an empty scan for **Empty wait** seconds
   (slider, 0–120 s, default 10; 0 hops on the first empty tick), the route hops to the next spot.
   **Arrive settle** (slider, 0–10 s, default 3) pauses empty counting right after arrival so farms
-  can spin up. Insects have no busy flag — a hop is held by a fishing session, pending bird
-  confirms, or fresh in-range Fish or Bird targets.
+  can spin up. **Arrive distance** (slider, 0–8 m, default 2.5, step 0.1) is the flat distance at
+  which the route stops the walker and counts the spot reached. The walker itself stops around
+  1.1 m, inside the 1.5 m gather aura; 2.5 m cuts the walk off before that. 0 leaves the finish to
+  the walker. **Accept walk end** (slider, 1.5–12 m, default 6) is how far a walk the walker
+  already ended may still count. It does not pull the character closer. The floor is 1.5 m so a
+  normal 1.1 m finish is still accepted. Insects have no busy flag — a hop is held by a fishing
+  session, pending bird confirms, or fresh in-range Fish or Bird targets.
 - **Walk to Nodes** travel is unchanged from the old fishing route: hops are walked (and driven via
   Foraging vehicle settings) when the walker is available; Combined Farm allows hops on whichever
   enabled Fish/Insect/Bird slice owns the tool. Unreachable spots are skipped; teleport is fallback
@@ -1420,8 +1429,6 @@ longer exposes start/stop, category lists, or custom-spot save controls — only
 - Scans catchable insects in range (slider 1–200 m, default 12). The catch list is loaded insects inside that radius, not the net highlight sphere.
 - Batch catch (default 3 per tick).
 - **Extend catch range** (default off) — `CatchingInsectCommand.Positions` is the point 3 m in front of the body, at body height, for every insect in the batch. Target selection still uses the real positions and the scan-range slider. Measured 2026-11-17: with the toggle on, the server confirms the catch (`NetCaughtInsectEvent`) at any real distance of the insect. The distance check follows that client vector. `ServerInsectComponent` still only replicates species id and stay-point id; `InsectFly` / `InsectMove` do not publish a position.
-- Optional **patrol teleport** through ~50 predefined world coordinates when no targets nearby.
-- Pause teleport during auto-repair / auto-eat (configurable).
 - Cooldown between catch attempts (default 1.5 s).
 - **Ignore insect alert** — when on, calls `InsectAIClientService.SetInsectIgnoreAlert(true)` so insects do not progress alert stages into escape. Local client flag only.
 - **Insect magnet** (default off) — active only while Auto Insect Farm is on. Mono `NativeDetour` on `InsectProtocolManager` spawn/move publishers rewrites the client-chosen `Vector3` to a point 3 m in front of the player, at body height (same placement as Bird Vacuum), and clears the habitat point id. The insect view otherwise ignores that vector and snaps onto the level object (`InsectComponent.GetTargetPos`). A non-empty radar insect filter rewrites only those species (`InsectStaticId`); an empty filter rewrites every insect. The same loaded-insect scan the farm uses (`GetComponents<InsectComponent>`) calls `InsectFly` once for each allowed insect farther than 12 m (not Scan Range — a large scan left map markers unpulled), with the habitat point cleared. Fish shadows are unaffected. `BirdFly` (no position) is not hooked.
@@ -1560,7 +1567,7 @@ Throttled background checks (`AutoEatTriggerCheckInterval`, `AutoRepairTriggerCh
 
 #### Auto Snow Sculpture
 
-- Fixed report interval **10 ms**.
+- Fixed report interval **1 s** (~vanilla 20 QTEs / 20 s). Start reject clears cached base, backs off, skips that netId until a confirmed start elsewhere; **4** consecutive rejects auto-disable (logged).
 - **Self-starting, pure protocol (no interact / no `ExecuteHasTargetCommand`).** When no sculpture is active it resolves the snow base net id by, in order: (1) the cached base from a prior cycle this session, (2) the current interact target's level object → `ownerNetId` (when standing next to it), (3) a **50 m scan** of loaded entities — distance-filtered, then `EntityUtil.GetEntityResId` + `TableData.GetSnowbase(staticId)` to confirm it's a base, nearest wins. It then finds a snowball in the bag (`BackPackSystem.GetItemNetId(5100)`) and sends `PutSnowBall` + `StartSculpting`. A base needs exactly one snowball (`Idle→Prepared→Started`). Pure-protocol start does not open the panel or set the client `TargetNetId`, so the just-started base is treated as the active target **optimistically** and rounds begin; premature/redundant fills/starts are harmlessly rejected by the server. Base state is never read (avoids an unsafe struct-out component read). The old **Auto Click Icon** toggle (whose `ExecuteHasTargetCommand` spammed mono `icall.c` warnings) and the whole interact path were **removed**.
 - **Pure API, no UI/panel interaction.** Per interval it resolves the active snow base (`SnowSculptureStatus.TargetNetId` via AuraMono / player status) and sends a perfect-round score with `SnowSculptureProtocolManager.ReportSculptingScore(baseNetId, score)` (AuraMono first, managed `ReportSculptingScore` / `SendCommand` fallback). The QTE panel's `OnPressDown` / `_lightButtons` path was **removed**.
 - Round counter resets when the target base changes. After the **QTE successes** round target (slider below; hard-capped by `SnowSculptureMaxRound` 20) it finalizes: `StopSculpting(baseNetId)` (`StopSnowSculptingNetworkCommand`) so the server computes the sculpture from the accumulated score, then `GatherSnowSculpture(baseNetId)` (`SnowSculptingTakeNetworkCommand`) to take it. **Gather timing is event-driven**: on first enable the mod registers a per-netId EventHook for `S2C_SnowSculptingFinishEvent` (dispatched by `SnowSculptureProtocolManager.UpdateSnowSculpture` when the server's `SnowSculptingFinishComponent` syncs, payload = `SnowSculptingFinishedKind` int32) and gathers within one ~50 ms poll of the event (`SnowApiFinalizeEventPollSeconds`), with a **4 s** missed-event ceiling (`SnowApiFinalizeTimeoutSeconds`); while the hook isn't installed the legacy blind **2 s** wait (`SnowApiFinalizeDelaySeconds`) applies unchanged. The handler only records events matching the active target (a neighbour's finish can't mask ours), and a finish event arriving mid-rounds (server-side early cap) skips the remaining reports straight to finalize. After the take the cycle toasts and continues on the next sculpture (the toggle stays on; it only self-disables when the bag runs out of snowballs). Both calls are AuraMono-first with managed fallback and are fire-and-forget. The on-screen `SnowSculpturePanel` is **not** closed by the mod (no UI interaction); it dismisses on its own timer.
@@ -1737,7 +1744,7 @@ See [BACKPACK_AND_ITEMS.md](./BACKPACK_AND_ITEMS.md#auto-sell-detail).
 ### Mass Cook (Net Cook)
 
 - Patrol-based mass cooking at saved cooking patrol points (position + rotation per station).
-- Scans radius for cook targets. **Auto Cook Assist** is a separate toggle: while it is on, the mod watches the captured stoves and answers cooking mini-games (danger relief and collect) without preparing or starting a dish. Start Mass Cook stays available at the same time.
+- Scans radius for cook targets. Capture keeps every stove the scan accepted inside the radius, own-plot, and recipe-type filters; **Remember Stoves** does not control that count (it only skips distance and missing-position culls on restore). Capture keeps the packed putitem cooking `LevelObjectId` (`(scriptId<<32)|owner`) as the command `LevelObjectNetId`. The script id is stove-specific (`p_cooker_cooker_1` is 1; winter/bricks 2; gold-acorn / star 5; treehouse 7) and is not rewritten to 1. **Auto Cook Assist** is a separate toggle: while it is on, the mod watches the captured stoves and answers cooking mini-games (danger relief and collect) without preparing or starting a dish. Start Mass Cook stays available at the same time. **Friends Only** (on by default) narrows assist to stoves whose cook — the player identified by `UpdateCookingStatusEvent` (`data.OwnerNetId` @60, the cook, not the stove/plot owner) — is the local player or a friend; a stove whose cook is unknown (no event yet) or a failed friend-binding resolve are skipped entirely (assist nobody, self included).
 - Config: scan radius, wait at spot, cooking speed. (The COOK DELAY interval setting was removed
   2026-11-01; the collect→next-prepare pacing runs on its 0.35 s floor permanently.)
 - Coroutine warmup on mod init (`NetCookCoroutineWarmupRoutine`).
@@ -1866,6 +1873,10 @@ Reuse a captured stove set on every start **without re-scanning**, so you can ru
 
 ### Pet Care
 
+**Claim pet gifts** (`PetGiftFeature.cs`)
+
+- One click claims the loaded owned pets that `TakePetGiftCommand` would offer right now, through `PetModule.TakeGift`, then stops.
+
 **Pet Feed (`PetFeedFeature`)**
 
 - Feed all visible cats or dogs in sequence.
@@ -1928,12 +1939,14 @@ See [BACKPACK_AND_ITEMS.md](./BACKPACK_AND_ITEMS.md#pet-feed-detail).
   [WALK_TO_NODES_RULES.md](./WALK_TO_NODES_RULES.md) 0.4-poop and [FARM_WALK_TO_NODE.md](./FARM_WALK_TO_NODE.md) §7b.
 - Same scan feeds the **Radar → Misc → Dog Poop** category (below).
 
-**My Pets (per-pet Play / Wash)**
+**My Pets (per-pet Play / Wash / Pet)**
 
 - `Show My Pets` lists owned cats/dogs (PetFeed scan, `IsMine` only) with live energy (vitality) / food (fullness) / growth (chemistry) from `PetSystem.GetPetComponentData`; per-row message shows detailed session progress.
 - **Play** — cat: protocol-only headless tease session (`MeowProtocolManager.BeginTease`, no game mode → no status panels; instant QTE answers via the event hook; `CatPlayExitForUiEvent`/`CatPlayPromoteForUiEvent` suppress-forwarded while active; Stop cancels silently via `CancelTease`); dog: headless training (`PrepareTease` → `BeginTease(learningId)`), picking the first **unfinished** learning motion, else the first unlocked one (`PetSystem.GetMotionDatas` + `TableDogLearningMotion.unlockGrowth`). Dog rounds are answered ONLY after the per-netId `TeaseDogPlayEvent` (+0.5 s) — the same answer-window signal `DogPlayStatusPanel` uses; the performance motion syncs seconds earlier, so motion-based timing bounces off the closed window. Choice = shared resolver core `TryResolveDogQteChoiceForLearning` (dog motion vs table motion / requireLearningId), also used by Auto Dog Train. `[PetPlay][dog]` trace lines log every server event / motion change / send while a dog session runs.
 - **Energy** — per-row button feeding ONE energy snack. These are **not foods**: `PetSystem` sorts hobby-tool items (`TableDogfooditem.isHobbyTool` / `TableCatfooditem.catHobbyTool` — Energy Dog Food / Energy Fish Jerky) into a separate `_toolItems` list behind `GetTools()`, which neither Feed All nor the food dropdown ever sees; `InitFoods(entityType)` scans **backpack and warehouse**. Sends `PrepareFeed` → `BeginFeed(netId, [], toolNetId)` — empty foods list, item in the `HobbyToolNetId` slot — then waits for the `Energy increased` tip (259), with a 1 Hz vitality poll and an 18 s timeout as backstops. Picks the **weakest** available snack so stronger ones are conserved. Greyed out at full vitality (`baseMaxVitalityPoint` from `TableKittyThemes`/`TableDogThemes` — the same cap `CatFeedPanel` gates its tool slot on, toast 10133); the stats line shows `energy N/max` so a greyed button explains itself. Joins `TryGetPetCareBusyLabel` (so it blocks and is blocked by Play/Wash/train loop) but **not** `IsPetCareEntryActiveSession` — no `Stop` button, since the feed always ends on its own.
 - **Wash** — headless bath loop: `PetBathinghBegin` → `PetBathingRoundStart` per round driven by `PetBathClickResultClientEvent` / `PetBathRoundEndClientEvent`; no `PetBathPanel`.
+- **Pet** — headless `Pet(uint)` for that owned pet. One session at a time. No Stop. Hungry (fullness 0) blocks the send. The row waits for the end event.
+- **Pet all dogs** / **Pet all cats** — walk the current My Pets list of that species, one `Pet(uint)` at a time. Hungry pets (fullness 0) are skipped and not sent. Stop only drops the pets not yet sent; the in-flight pet still runs until the server ends it.
 - Pre-checks mirror the game's interact gates: hungry (fullness 0), dog energy (`vitality < TableDogThemes.teaseVitalityPointDecrease`); server rejections map to row messages ("already clean", "no stamina", "only at home", …).
 - **Train until all learned (+energy food)** toggle: with it on, Play runs a loop — repeat headless sessions until every unlocked action is learned; when the pet is hungry/out of energy it auto-feeds the ENERGY item (the feed "hobby tool": `TableDogfooditem.isHobbyTool` / `TableCatfooditem.catHobbyTool` — Energy Dog Food / Energy Fish Jerky) via `BeginFeed`'s `HobbyToolNetId` slot, then continues. Stops when done, when energy food runs out, after 3 fruitless feeds/failed sessions, or via the row `Stop`.
 - **Keep training while energy food remains** (session-only, directly under that toggle): Play arms the same loop while this checkbox is on, even when "Train until all learned" is off. The loop keeps starting headless sessions until the energy-snack scan finds none left in the backpack or warehouse. Turning the checkbox off lets the current headless session run to its server end and then stops the loop without starting another.
@@ -1957,6 +1970,23 @@ See [BACKPACK_AND_ITEMS.md](./BACKPACK_AND_ITEMS.md#pet-feed-detail).
   are saved in `RadarConfigData.eventGatherRadarEnabledIds` and restored on launch.
   Honey Mushroom and Hollow Tree keep those English labels so foraging filters still match them.
   Implementation: `HeartopiaComplete.EventGatherProvider.cs`.
+- **Events → Roly-Poly Acorn** (`showRolyPolyAcornRadar`) — while Date **10444** is live, marks every
+  unphotographed, currently photographable Roly-Poly (entities **303088–303103**). A color stays
+  marked only when that day's unlock period is live and `GetTaskState(1106501+i) == Accepted`.
+  Positions come from a pinned `FurnitureBaseComponent` scan (`OwnerId` 0), then the session cache,
+  then `MapEntityPointsAsset` `mapPosId` **10573–10588**. ESP label **Roly-Poly Acorn**; on the game
+  map each color is a **Furniture**-route track with that entity staticId, ignoring radar distance
+  and the nearest-N cap. The row hides when Date 10444 ends. Saved in
+  `RadarConfigData.showRolyPolyAcornRadar`. Source: `RolyPolyPhotoMarkerFeature.cs`.
+- **Events → Santa's Trail** (`showSantaTrailRadar`) — while Date **50284** is live and activity
+  **1160** is alive, marks the current unphotographed Wall-Climbing Santa (entities **520830–520832**).
+  The marker stays only when `TryGetPhotoCheckinTarget(1160)` succeeds and
+  `CompletedCount <= CurrentTargetIndex`. Positions come from `ClientLocalEntityManager`
+  `_entityNetIdDic[mapResourceId]` (**11446–11453**), then the session cache, then
+  `MapEntityPointsAsset` `mapPosId` **10604–10611**. ESP label **Santa's Trail**; on the game map
+  the Santa is a **Furniture**-route track with that entity staticId, ignoring radar distance and
+  the nearest-N cap. The row hides when Date 50284 ends or 1160 is no longer alive. Saved in
+  `RadarConfigData.showSantaTrailRadar`. Source: `SantaPhotoMarkerFeature.cs`.
 - **Misc → Dog Poop** — pet droppings (Entity 7100). Not a prefab scan: markers come from the
   `PickableComponent` view scan in `PetPoopFeature.cs` (see Pet Care → Dog poop pickup),
   keyed by netId, named `PetPoopMarker_<netId>` so the radar's per-scan child sweep keeps them.
@@ -2107,7 +2137,7 @@ Weighted preference for specific forage types when multiple markers compete (fid
 - Does **not** require opening the in-game bag, warehouse tab, or multi-select UI.
 - Optional **Multi** mode: click stacks to build a batch, set quantity, then **Transfer**.
 - Locked stacks are shown but skipped on send.
-- **Warehouse Anywhere:** while the game bag UI is open, unlocks the **full** bag/warehouse page away from home: warehouse tab, single-item move, long-press multi-select and the multi-select panel with the full-stack toggle (scoped `IsPlayerInHomeLand` spoof active only while the bag is open; does not move items by itself).
+- **Warehouse Anywhere:** while the game bag UI is open, unlocks the **full** bag/warehouse page away from home: warehouse tab, single-item move, long-press multi-select and the multi-select panel with the full-stack toggle (scoped `IsPlayerInHomeLand` spoof active only while the bag is open and visible; does not move items by itself). Open and close follow the bag panel events; the tab unlock runs once when the bag reaches Opened.
 
 Full pipeline: [BACKPACK_AND_ITEMS.md](./BACKPACK_AND_ITEMS.md#bag--warehouse-transfer-detail).
 
@@ -2118,9 +2148,10 @@ Full pipeline: [BACKPACK_AND_ITEMS.md](./BACKPACK_AND_ITEMS.md#bag--warehouse-tr
 ### Wild animal feed (`WildAnimalFeedFeature`)
 
 - Scans **backpack** via `GetAllItem`; matches food allowed for the animal **group** (fullness table per `staticId` + star).
-- **Skip 5 Star Food** (default on): never uses 5★ food. This, Skip Rare Food and Skip Egg are saved in the config.
+- **Skip 5 Star Food** (default on): never uses 5★ food. This, Skip Rare Food, Skip Egg and Prefer Simple Food are saved in the config.
 - **Skip Rare Food** (default on): never uses the 31 fish that cannot be caught in sunny weather (rain/snow and/or rainbow only) — `WildAnimalFeedRareFishStaticIds`, generated with `tools/HeartopiaTables/conditional_spawns.py --weather-not 1` — and never uses an item whose `TableEntity.rarity` is 5.
-- Picks food with highest score: bond EXP (favorites weighted) + fullness contribution.
+- **Prefer Simple Food** (default on): feeds the group's first remaining `TableAnimalGroup.favoriteFood` after Skip filters, then the next favorite, and so on. If Prefer Favorite Food is off, favorite foods are used only when no other allowed food remains.
+- With Prefer Simple Food off, picks food with highest score: bond EXP (favorites weighted) + fullness contribution.
 - Manual **Feed**; separate from daily quests.
 
 ### Wild animal gifts (`WildAnimalGiftFeature`)
@@ -2187,6 +2218,26 @@ sends `ClaimFriendshipFireCommissionRewardNetworkCommand{ActivityId, IsDuoAction
 arms on `DataUpdated`/`DataCreated` of `FriendshipFireActivityComponent` and walks lit
 `RedPointEnum.ChildActivity` nodes whose id is in `TableFriendshipFireConfigs`. Contribution milestones
 on the bottom bar stay on the normal `ReceiveReward` / WaitClaim activity sweep.
+
+**Harvest of Gratitude** (PaidResource grouped progress bar, live/table id 1156): **Auto-Claim Rewards**
+takes Open-stage nodes that are `WaitClaim` and not `IsRequestPending`. Discovery walks
+`TableActivityInfos` rows whose `activityTypeEnum` is `ActiveMissionActivity` and `activityWidget` is
+`PaidResourceActivityWidget` (`PaidResourceGroupedTableSource.IsConfiguredEntry`); 1156 is the fallback
+if that table walk fails. The claim is `IPaidResourceStageSource.TryRequestNodeReward(stageIndex, nodeIndex)`
+on the live `PaidResourceStageSystem` source — the same path as the panel click, which fills
+`GroupedMissionClaimCommand` internally. `ReceiveReward` is not sent for these entries. Auto-claim arms
+on world-ready, on `RefreshActivityTasks`, and on `Event<GroupedMissionSnapshotEvent>`. **Claim All Daily**
+is unchanged. Phase quests 7000700–7000717 stay on the existing CanSubmit activity-mission submit.
+
+**Santa's Trail** (SequentialPhotoCheckin, activity 1160): photographing the current Santa is automatic
+(`CompletePhotoCheckinCommand` on the vanilla photo path). Progress rewards **237–244** stay `WaitClaim`
+until claimed on the event page. **Auto-Claim Rewards** takes those nodes through
+`DailyClaimsAutoClaimActivity(1160)` → `ReceiveReward`. Auto-claim arms on world-ready, on
+`UpdateActivityNodesProgress` when `activityId` is 1160, and on `UpdateActivityNodesState` (payload 0;
+the drain still filters 1160). **Claim All Daily** already ReceiveRewards WaitClaim on alive ids,
+including 1160.
+
+When **Auto-Claim Rewards** is on, every CanSubmit Whimsy Resort Business Goal (`TaskSystem.IsSimulationGoalTask`, `SimulationTaskChain` category 0) is submitted through `SubmitGameTaskNetworkCommand.GameTaskId`.
 
 Details and troubleshooting: [BACKPACK_AND_ITEMS.md](./BACKPACK_AND_ITEMS.md#daily-quests-detail).
 
@@ -2518,6 +2569,70 @@ light state persists.
 
 ---
 
+## New Features — Extra (Resort Auto-Confirm)
+
+**Tab:** New Features → Extra. **Source:** `ResortSimulationAutoConfirmFeature.cs`.
+
+Two default-on toggles confirm finished Whimsy Resort construction: placed simulation objects,
+and land/area unlock. Confirm sends `ConfirmBuildEndCommand` (`ItemNetId`) on the reliable
+channel — the same command the in-game confirm buttons send. Placed jobs use
+`BuildingStatusChangedEvent`; land jobs use `PlotUnlockingBuildStatusChangedEvent` and the
+unlock **record** netId, never the land-anchor netId. After `buildEndUnixSeconds` the wait
+coroutine keeps slicing until remainingSeconds==0 / `IsPendingConfirmation` — the unix
+compare is not completion. Confirm runs only while
+`SimulationSystem.CanManageCurrentHotel`. Placed confirm also requires
+`SimulationConfirmBuildCommand.IsPendingConfirmation(netId, true)`. Homeland furniture is
+ignored. Jobs already waiting when a toggle turns on, or when the resort world becomes ready,
+are picked up by a catch-up scan.
+
+---
+
+## New Features — Extra (Resort Auto-Repair)
+
+**Tab:** New Features → Extra. **Source:** `ResortSimulationAutoRepairFeature.cs`.
+
+Default-on owner toggle repairs every eligible Whimsy Resort object in the current hotel
+when `SimulationSystem.CanManageCurrentHotel`. A separate guest toggle, default off,
+repairs the same eligible set while visiting another player's hotel
+(`IsInResortSimulation` and not `CanManageCurrentHotel`).
+Repair sends `HomelandProtocolManager.Repair(uint)` over AuraMono — the manager builds
+`BuildItemRepairStartNetworkCommand` itself. The player is not occupied and
+`PlayerStateRepair.StartRepair` is not called. Eligible means the same set that shows
+repair@btn: `SimulationBuildEnd.IsCompleted`, not `IsBuilding`, objectType Revenue /
+Recovery / Bed (1/2/4), `SimulationObjectDurabilityComponent` present,
+`TableSimulationPutItem.maxDurability > 0`, durability `Value` at or below the Extra-tab
+trigger percent of effective max (default 0 = durability zero only; 100 = any damage
+below max), and
+`HomelandSystem.CheckInteractPermission(InteractId.SimulationRepair=988)`. Pieces with
+`SimulationObjectMaintainComponent`, squirrel maintain, reserved assistant maintenance,
+a refused netId, or a child `MetaPointComponent` whose `OccupyNetId != 0` (someone
+currently occupying a point on the object) are skipped. Work runs only while
+`SimulationModeUtil.IsInResortSimulation` and the matching hotel-role toggle is on.
+Interaction 988 has staminaCost 0. One Repair is in flight at a time.
+`RepairResultEvent` with a non-zero `errorCode` (`RepairBuildItemFailed=91`) moves that
+netId to refused. Heal is a later durability read with `Value >=` effective max.
+`SimulationObjectStatusChangedEvent` re-reads that netId. Catch-up scans run on world-ready,
+when either toggle turns on, and when the trigger percent changes while a toggle is on.
+Homeland auto-repair skips resort-placed items while in the
+resort so the same piece is not sent twice.
+
+---
+
+## New Features — Extra (Resort Shop Price Sort)
+
+**Tab:** New Features → Extra. **Source:** `SimulationShopPriceSortFeature.cs`.
+
+Default-off toggle reorders the Whimsy Resort build shop
+(`SimulationBuildStatusPanel` / `SimulationCatalogPartLogic`). Unlocked items stay
+above locked ones. Inside each group the list is sorted by the card price
+(`SimulationShopModifiers.GetPurchasePrice`) ascending, then the vanilla
+`orderIndex` / `itemStaticId` tie-break. A Mono `NativeDetour` on
+`CompareShopItems` replaces the vanilla comparer used by `GetVisibleItems`. The paint
+page and homeland `BuildStatusPanel` are unchanged. Turning the toggle flips the
+open catalog through `RefreshUI`.
+
+---
+
 ## Research / Order Tab
 
 The sidebar entry is **Research / Order**: the order-machine card sits on top, the Research Institute
@@ -2743,7 +2858,7 @@ Legacy / experimental files on disk but **excluded from `buddy.csproj`**:
 | `InsectFarm.cs` | Replaced by `InsectNetFarm` |
 | `MonoEcs*.cs`, `RuntimeDump.cs`, `FishingAutoDump.cs` | Research / dump tooling (see `test` branch) |
 
-Loader entry points **`MelonLoaderPlugin.cs`**, **`BepInExPlugin.cs`**, **`ModLogger.cs`**, and **`ModCoroutines.cs`** are compiled and required for every build.
+Loader entry **`BepInExPlugin.cs`**, plus **`ModLogger.cs`** and **`ModCoroutines.cs`**, are compiled and required for every build.
 
 ---
 

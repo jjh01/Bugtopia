@@ -623,7 +623,7 @@ namespace HeartopiaMod
                 return;
             }
 
-            if (!this.TrySendVehicleTransformCommand(vehicleNetId, position, yaw, speed))
+            if (!this.TrySendVehicleTransformCommand(vehicleComponentObj, vehicleNetId, position, rotation, yaw, speed))
             {
                 return;
             }
@@ -1047,8 +1047,6 @@ namespace HeartopiaMod
 
         private const ushort XInputButtonA = 0x1000;
         private const ushort XInputButtonB = 0x2000;
-        private const ushort XInputButtonLeftShoulder = 0x0100;
-        private const ushort XInputButtonRightShoulder = 0x0200;
         private const byte XInputTriggerPressThreshold = 30;
 
         private Vector3 BuildNoclipMoveDirection()
@@ -1101,25 +1099,9 @@ namespace HeartopiaMod
             return moveDirection;
         }
 
-        private bool IsNoclipBoostInputHeld()
-        {
-            if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift))
-            {
-                return true;
-            }
-
-            return TryReadXInputGamepad(out XINPUT_GAMEPAD gamepad)
-                && ((gamepad.wButtons & XInputButtonLeftShoulder) != 0
-                    || (gamepad.wButtons & XInputButtonRightShoulder) != 0);
-        }
-
         private float GetNoclipSpeed(bool onVehicle)
         {
             float currentSpeed = this.noclipSpeed;
-            if (this.IsNoclipBoostInputHeld())
-            {
-                currentSpeed *= this.noclipBoostMultiplier;
-            }
 
             if (onVehicle)
             {
@@ -1350,34 +1332,42 @@ namespace HeartopiaMod
                 return false;
             }
 
-            if (!this.TryGetAuraMonoManagerFromServiceDic("MonoInputManager", out IntPtr managerObj) || managerObj == IntPtr.Zero)
+            System.Collections.Generic.List<uint> managerPins = new System.Collections.Generic.List<uint>();
+            try
             {
-                return false;
-            }
+                if (!this.TryGetAuraMonoManagerFromServiceDic("MonoInputManager", managerPins, out IntPtr managerObj) || managerObj == IntPtr.Zero)
+                {
+                    return false;
+                }
 
-            IntPtr managerClass = auraMonoObjectGetClass != null ? auraMonoObjectGetClass(managerObj) : IntPtr.Zero;
-            if (managerClass == IntPtr.Zero)
+                IntPtr managerClass = auraMonoObjectGetClass != null ? auraMonoObjectGetClass(managerObj) : IntPtr.Zero;
+                if (managerClass == IntPtr.Zero)
+                {
+                    return false;
+                }
+
+                IntPtr disableMethod = this.FindAuraMonoMethodOnHierarchy(managerClass, "DisableInput", 1);
+                IntPtr enableMethod = this.FindAuraMonoMethodOnHierarchy(managerClass, "EnableInput", 1);
+                if (disableMethod == IntPtr.Zero || enableMethod == IntPtr.Zero)
+                {
+                    return false;
+                }
+
+                this.noclipAuraMonoInputManagerObj.Set(managerObj);
+                this.noclipAuraDisableInputMethod = disableMethod;
+                this.noclipAuraEnableInputMethod = enableMethod;
+                return true;
+            }
+            finally
             {
-                return false;
+                FreeAuraMonoPins(managerPins);
             }
-
-            IntPtr disableMethod = this.FindAuraMonoMethodOnHierarchy(managerClass, "DisableInput", 1);
-            IntPtr enableMethod = this.FindAuraMonoMethodOnHierarchy(managerClass, "EnableInput", 1);
-            if (disableMethod == IntPtr.Zero || enableMethod == IntPtr.Zero)
-            {
-                return false;
-            }
-
-            this.noclipAuraMonoInputManagerObj.Set(managerObj);
-            this.noclipAuraDisableInputMethod = disableMethod;
-            this.noclipAuraEnableInputMethod = enableMethod;
-            return true;
         }
 
-        private bool TryGetAuraMonoManagerFromServiceDic(string managerNameToken, out IntPtr managerObj)
+        private bool TryGetAuraMonoManagerFromServiceDic(string managerNameToken, System.Collections.Generic.List<uint> pins, out IntPtr managerObj)
         {
             managerObj = IntPtr.Zero;
-            if (string.IsNullOrEmpty(managerNameToken))
+            if (pins == null || string.IsNullOrEmpty(managerNameToken))
             {
                 return false;
             }
@@ -1395,42 +1385,60 @@ namespace HeartopiaMod
             }
 
             System.Collections.Generic.List<IntPtr> entries = new System.Collections.Generic.List<IntPtr>(32);
-            if (!this.TryEnumerateAuraMonoCollectionItems(serviceDicObj, entries) || entries.Count == 0)
+            System.Collections.Generic.List<uint> entryPins = new System.Collections.Generic.List<uint>(32);
+            try
             {
-                return false;
-            }
-
-            for (int i = 0; i < entries.Count; i++)
-            {
-                IntPtr entryObj = entries[i];
-                if (entryObj == IntPtr.Zero)
+                if (!this.TryEnumerateAuraMonoCollectionItems(serviceDicObj, entries, entryPins) || entries.Count == 0)
                 {
-                    continue;
+                    return false;
                 }
 
-                if ((!this.TryGetMonoObjectMember(entryObj, "Value", out IntPtr serviceObj) || serviceObj == IntPtr.Zero)
-                    && (!this.TryGetMonoObjectMember(entryObj, "value", out serviceObj) || serviceObj == IntPtr.Zero)
-                    && (!this.TryGetMonoObjectMember(entryObj, "_value", out serviceObj) || serviceObj == IntPtr.Zero))
+                for (int i = 0; i < entries.Count; i++)
                 {
-                    continue;
-                }
+                    IntPtr entryObj = entries[i];
+                    if (entryObj == IntPtr.Zero)
+                    {
+                        continue;
+                    }
 
-                if ((!this.TryGetMonoObjectMember(serviceObj, "manager", out IntPtr candidateObj) || candidateObj == IntPtr.Zero)
-                    && (!this.TryGetMonoObjectMember(serviceObj, "_manager", out candidateObj) || candidateObj == IntPtr.Zero))
-                {
-                    continue;
-                }
+                    if ((!this.TryGetMonoObjectMember(entryObj, "Value", out IntPtr serviceObj) || serviceObj == IntPtr.Zero)
+                        && (!this.TryGetMonoObjectMember(entryObj, "value", out serviceObj) || serviceObj == IntPtr.Zero)
+                        && (!this.TryGetMonoObjectMember(entryObj, "_value", out serviceObj) || serviceObj == IntPtr.Zero))
+                    {
+                        continue;
+                    }
 
-                IntPtr candidateClass = auraMonoObjectGetClass != null ? auraMonoObjectGetClass(candidateObj) : IntPtr.Zero;
-                string managerName = candidateClass != IntPtr.Zero ? this.GetAuraMonoClassDisplayName(candidateClass) : string.Empty;
-                if (managerName.IndexOf(managerNameToken, StringComparison.OrdinalIgnoreCase) >= 0)
-                {
+                    if ((!this.TryGetMonoObjectMember(serviceObj, "manager", out IntPtr candidateObj) || candidateObj == IntPtr.Zero)
+                        && (!this.TryGetMonoObjectMember(serviceObj, "_manager", out candidateObj) || candidateObj == IntPtr.Zero))
+                    {
+                        continue;
+                    }
+
+                    IntPtr candidateClass = auraMonoObjectGetClass != null ? auraMonoObjectGetClass(candidateObj) : IntPtr.Zero;
+                    string managerName = candidateClass != IntPtr.Zero ? this.GetAuraMonoClassDisplayName(candidateClass) : string.Empty;
+                    if (managerName.IndexOf(managerNameToken, StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        continue;
+                    }
+
+                    uint managerPin = AuraMonoPinNew(candidateObj);
+                    if (managerPin == 0U)
+                    {
+                        managerObj = IntPtr.Zero;
+                        return false;
+                    }
+
+                    pins.Add(managerPin);
                     managerObj = candidateObj;
                     return true;
                 }
-            }
 
-            return false;
+                return false;
+            }
+            finally
+            {
+                FreeAuraMonoPins(entryPins);
+            }
         }
 
         private unsafe void SetNoclipVehicleJumpInputSuppressed(bool suppressed)

@@ -114,6 +114,11 @@ namespace HeartopiaMod
                 // Honey Mushroom drops only 48007 (MUSH1101-1103). Pinning keeps a neighbour
                 // from writing another icon into the label cache.
                 case "Honey Mushroom": return 48007;
+                // Season snowdrift 520344 (p_snowmanwatcher_snowdrift_1). Not a collectable,
+                // so the atlas gate sends it down Furniture and GetIconName returns
+                // ui_item_normal_p_snowmanwatcher_snowdrift_1. Without a pin the track stays
+                // on the generic gametask flag.
+                case "Snow Pile": return SnowPileMapIconStaticId;
                 default: return 0;
             }
         }
@@ -125,6 +130,9 @@ namespace HeartopiaMod
         // ui_item_normal_p_gather_decadopecten_step00 — the SAME seashell the ESP overlay draws — instead
         // of position-matching to a neighboring collectable (which stole a nearby wakame's icon).
         private const int ContaminatedMapIconStaticId = 22000;
+        // Season row whose prefab is the snowdrift. GetIconName resolves the NormalItem
+        // sprite ui_item_normal_p_snowmanwatcher_snowdrift_1.
+        private const int SnowPileMapIconStaticId = 520344;
         // High tag in the token so our synthetic tokens never collide with real server tokens (netIds).
         private const ulong MapTrackTokenTag = 0x5000000000000000UL;
         private const float MapTrackSyncInterval = 0.4f;
@@ -1111,7 +1119,10 @@ namespace HeartopiaMod
         {
             return string.Equals(label, "Meteor", StringComparison.Ordinal)
                 || string.Equals(label, "Dog Poop", StringComparison.Ordinal)
-                || string.Equals(label, "Honey Mushroom", StringComparison.Ordinal);
+                || string.Equals(label, "Honey Mushroom", StringComparison.Ordinal)
+                || string.Equals(label, "Snow Pile", StringComparison.Ordinal)
+                || string.Equals(label, "Roly-Poly Acorn", StringComparison.Ordinal)
+                || string.Equals(label, SantaTrailCanonicalLabel, StringComparison.Ordinal);
         }
 
         // Called when the ESP/Game segmented control changes.
@@ -1363,7 +1374,9 @@ namespace HeartopiaMod
 
                 Vector3 pos = child.position;
                 float distSqr = (pos - camPos).sqrMagnitude;
-                if (cam != null)
+                bool rolyPolyAcorn = string.Equals(label, RolyPolyAcornCanonicalLabel, StringComparison.Ordinal);
+                bool santaTrail = string.Equals(label, SantaTrailCanonicalLabel, StringComparison.Ordinal);
+                if (cam != null && !rolyPolyAcorn && !santaTrail)
                 {
                     float itemMaxDistance = string.Equals(label, "Bubble", StringComparison.Ordinal)
                         ? Mathf.Max(BubbleRadarMaxDistance, maxDistance)
@@ -1381,7 +1394,9 @@ namespace HeartopiaMod
                 int speciesItemId = 0;
                 if (string.Equals(label, "Bird", StringComparison.Ordinal)
                     || string.Equals(label, "Insect", StringComparison.Ordinal)
-                    || string.Equals(label, "Repair Kit", StringComparison.Ordinal))
+                    || string.Equals(label, "Repair Kit", StringComparison.Ordinal)
+                    || string.Equals(label, RolyPolyAcornCanonicalLabel, StringComparison.Ordinal)
+                    || string.Equals(label, SantaTrailCanonicalLabel, StringComparison.Ordinal))
                 {
                     speciesItemId = this.GetMapSpeciesItemIdForMarker(child.gameObject, metadata, label);
                 }
@@ -1432,9 +1447,17 @@ namespace HeartopiaMod
             {
                 this.RefreshRemotePlayerScan();
             }
-            for (int i = 0; i < this.mapTrackCandidates.Count && this.mapTrackDesired.Count < limit; i++)
+            int acceptedNonRolyPoly = 0;
+            for (int i = 0; i < this.mapTrackCandidates.Count; i++)
             {
                 MapTrackCandidate cand = this.mapTrackCandidates[i];
+                bool rolyPolyAcorn = string.Equals(cand.Label, RolyPolyAcornCanonicalLabel, StringComparison.Ordinal);
+                bool santaTrail = string.Equals(cand.Label, SantaTrailCanonicalLabel, StringComparison.Ordinal);
+                if (!rolyPolyAcorn && !santaTrail && acceptedNonRolyPoly >= limit)
+                {
+                    continue;
+                }
+
                 byte type = cand.TrackType;
                 int staticId = MapTrackSyntheticStaticId;
                 // Only generic resource markers (NavigationPoint) get the per-resource item icon. Bird/Fish/
@@ -1478,9 +1501,23 @@ namespace HeartopiaMod
                     type = MapTrackTypeFurniture;
                     staticId = cand.SpeciesItemId;
                 }
+                else if (string.Equals(cand.Label, RolyPolyAcornCanonicalLabel, StringComparison.Ordinal)
+                    && cand.SpeciesItemId > 0)
+                {
+                    type = MapTrackTypeFurniture;
+                    staticId = cand.SpeciesItemId;
+                }
+                else if (string.Equals(cand.Label, SantaTrailCanonicalLabel, StringComparison.Ordinal)
+                    && cand.SpeciesItemId > 0)
+                {
+                    type = MapTrackTypeFurniture;
+                    staticId = cand.SpeciesItemId;
+                }
                 else if (type == MapTrackTypeNavigationPoint
                     && !string.Equals(cand.Label, "Bubble", StringComparison.Ordinal)
-                    && !string.Equals(cand.Label, "Repair Kit", StringComparison.Ordinal))
+                    && !string.Equals(cand.Label, "Repair Kit", StringComparison.Ordinal)
+                    && !string.Equals(cand.Label, RolyPolyAcornCanonicalLabel, StringComparison.Ordinal)
+                    && !string.Equals(cand.Label, SantaTrailCanonicalLabel, StringComparison.Ordinal))
                 {
                     bool didMatch = this.TryMatchCollectable(cand.Position, out int resStaticId, out int resProduceId, out bool resOnCooldown, out float resMatchSqr);
                     if (didMatch && resOnCooldown && resMatchSqr <= MapResCooldownMatchSqr)
@@ -1628,6 +1665,10 @@ namespace HeartopiaMod
                 this.mapTrackDesiredType[cand.Token] = type;
                 this.mapTrackDesiredStaticId[cand.Token] = staticId;
                 this.mapTrackDesiredTargetNet[cand.Token] = desiredTargetNet;
+                if (!rolyPolyAcorn && !santaTrail)
+                {
+                    acceptedNonRolyPoly++;
+                }
 
                 // Big map: an eligible marker gets a per-position Collectable map-spot, keyed by a UNIQUE
                 // usageId (low bits of the token). The spot borrows its icon from the matching track

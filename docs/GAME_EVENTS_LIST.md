@@ -1,6 +1,6 @@
 # Game Events — Full List (generated)
 
-Auto-generated from `ilspy-dumps/` — every `struct ... : IEvent`. Total: 1641 types.
+Auto-generated from `ilspy-dumps/` — every `struct ... : IEvent`. Total: 1751 types.
 Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.md).
 
 
@@ -220,7 +220,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `SwitchMainLevel`
 - `SwitchMainScene`
 
-## XDTDataAndProtocol.Events (940)
+## XDTDataAndProtocol.Events (1001)
 
 - `AchievementToast`
 - `ActivityEndEvent`
@@ -228,9 +228,11 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `ActivityInvitedEvent`
 - `ActivityRedPointUpdateEvent`
 - `ActivityRewardRefreshEvent`
+- `ActivityRewardResultEvent`
 - `ActivitySpecialTipEvent`
 - `ActivitySpecialToastUpdateEvent`
 - `ActivityStageUpdatedEvent`
+- `ActorBusyStateInfoUpdatedEvent`
 - `ActorSpeedUpdatedEvent`
 - `ActorStateUpdatedEvent`
 - `AddBattlePassPointTipEvent`
@@ -259,6 +261,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `AuroraDataUpdatedEvent`
 - `AvatarFaceWearEvent`
 - `AvatarPajamasPresetsUpdate`
+- `AvatarPresetResultEvent`
 - `AvatarPresetSuitAddEvent`
 - `AvatarPresetSuitEditEvent`
 - `AvatarPresetSuitRemoveEvent`
@@ -279,6 +282,8 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `BattlePassUpdatePayRewardEvent`
 - `BattlePassUpdatePointEvent`
 - `BattlePassUpdatedEvent`
+- `BeforePartyHomeFocusEvent`
+- `BeforePartyHomeUnloadEvent`
 - `BirthdayCandleCommandFeedback`
 - `BirthdayProfileSynced`
 - `BirthdayWishBlowCandleRequested`
@@ -353,6 +358,8 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `ChangePhotoTypeEvent`
 - `ChangePhotoTypeRequestEvent`
 - `ChatMessageSendResult`
+- `ChatSafetyReminderUIUpdated`
+- `ChatSafetyReminderUpdated`
 - `ChatTypingUpdate`
 - `ChatTypingUpdateUI`
 - `ChatVisibilityRulesChangedEvent`
@@ -411,6 +418,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `DrawingManualUpdateEvent`
 - `DynamicResourcePoseUpdate`
 - `EditNotebookDataResultEvent`
+- `EditRoleNameCompletedEvent`
 - `ElevatorEvacuateClientEvent`
 - `ElevatorFloorStateUpdatedEvent`
 - `EmojiFeedBackRecordUpdateEvent`
@@ -458,6 +466,8 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `FishingThrowCommandEvent`
 - `FrameSyncEvent`
 - `FriendBirthdayDateSynced`
+- `FriendDataUpdatedEvent`
+- `FriendRoomCountUpdatedEvent`
 - `FullScreenLightShowEvent`
 - `G2UEntitySpawnedEvent`
 - `G2UHandholdEvent`
@@ -472,6 +482,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `GMShowHighlightGuideEvent`
 - `GMTeleportation`
 - `GachaGiftUpdate`
+- `GachaOwnershipUpdateEvent`
 - `GachaRewardUpdateEvent`
 - `GachaTimesUpdateEvent`
 - `GachaUpdateEvent`
@@ -500,6 +511,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `GuidesChapterUpdateEvent`
 - `GuidesNodeUpdateEvent`
 - `HandholdPokerCardsUpdatedEvent`
+- `HideAndSeekCaughtPresentationChangedEvent`
 - `HideAndSeekJumpInRoleAssignedEvent`
 - `HideAndSeekLoadingClosedEvent`
 - `HideAndSeekMorphEvent`
@@ -514,6 +526,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `HobbyExpFullToastEvent`
 - `HobbyItemUpdateEvent`
 - `HobbyUpdatedEvent`
+- `HomeLikeInteractionChangedEvent`
 - `HomeLikeUpdatedEvent`
 - `HomePartyAirWallCreateEvent`
 - `HomePartyAirWallRemoveEvent`
@@ -590,6 +603,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `JumpingEventStartEvent`
 - `LocalPlayerBuildGodModeChangeEvent`
 - `LocalPlayerBuildModeChangeEvent`
+- `LocalRecordingDeletedEvent`
 - `LockAreaByBuildOperationRespEvent`
 - `LockOperationEvent`
 - `LoginLevelEvent`
@@ -604,6 +618,9 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `MapSpotUpdated`
 - `MapTrackStatusChanged`
 - `MasterStartPainting`
+- `MemoryAlbumChangedEvent`
+- `MemoryAlbumPhotoOfferEvent`
+- `MemoryAlbumPhotoSavedEvent`
 - `MeowJumpDownHeadEvent`
 - `MeowJumpOnHeadEvent`
 - `MeowRefuseOnHeadEvent`
@@ -629,6 +646,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `MovieScreenSinglePreviewEvent`
 - `MultiBuildDataUpdated`
 - `MusicStageChange`
+- `NameEditCompletedEvent`
 - `NetBubbleHitInsectEvent`
 - `NetCatchingInsectEvent`
 - `NetCaughtInsectEvent`
@@ -636,6 +654,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `NewPictorialDataEventUI`
 - `NoBackGachaResultEvent`
 - `NotebookDataReadyEvent`
+- `NotebookEnterEditResponseEvent`
 - `NotebookInSharingComponentRemovedUiEvent`
 - `NotebookWishDisplayUpdated`
 - `NpcBirdPhotoExchangeEvent`
@@ -693,15 +712,21 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `PaintingsCountUpdatedEvent`
 - `PairSkateChallengeApplyEvent`
 - `PairSkateChallengeRefuseEvent`
+- `PaperPlaneEditRequestedEvent`
+- `PaperPlaneFlightRequestedEvent`
+- `PaperPlanePublishedEvent`
 - `PapercutBaseStateChangedEvent`
+- `PartyBuildingRestoredEvent`
 - `PartyConfigChangedEvent`
 - `PartyCreaseEvent`
 - `PartyCreateOrDestroyRefreshUiEvent`
+- `PartyDataChangedEvent`
 - `PartyExtendAreaStateChangedEvent`
 - `PartyHomeTagReadyEvent`
 - `PartyInviteSuccessEvent`
 - `PartyInvitedEvent`
 - `PartyMiniMapNotifyEvent`
+- `PartyParticipantNumberToastEvent`
 - `PartyScoreDataRemoveEvent`
 - `PartyScoreDataUpdateEvent`
 - `PartyTriggerAreaStateChangedEvent`
@@ -761,6 +786,8 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `PlaceDrawingBoardEvent`
 - `PlaceFireworksEvent`
 - `PlaceGramophoneEvent`
+- `PlaceItemOutsideDispatchResultEvent`
+- `PlaceItemOutsideRequestEvent`
 - `PlaceUgcMarkerFinished`
 - `PlayActivityRequestTipEvent`
 - `PlayCardActionFinishEvent`
@@ -874,6 +901,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `ResearchAreaEnterEvent`
 - `ResearchingItemRemoveEvent`
 - `ResetFishState`
+- `RestartPartyGameUiEvent`
 - `ResultPanelClose`
 - `RmoveCallVehicleFixEvent`
 - `RollbackGiftResultEvent`
@@ -914,6 +942,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `ScannerTargetResult`
 - `SceneBtnClickEvent`
 - `ScoreBoardUpdateEvent`
+- `SeaCleanExclusiveDurabilityResultEvent`
 - `SeaCleanExclusiveRollbackEvent`
 - `SeaCleanExecutionStateEvent`
 - `SeaCleanForceStopEvent`
@@ -926,6 +955,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `SelectPainting`
 - `SelfActivityChangedEvent`
 - `SelfBuildingStateUpdateEvent`
+- `SelfHouseNameChangedEvent`
 - `SelfLeavePartyEvent`
 - `SelfPartyChangedEvent`
 - `SelfieCompositionMirrorEvent`
@@ -944,7 +974,9 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `ShieldReturnEvent`
 - `ShieldTimedStatusEvent`
 - `ShopEvents`
+- `ShopItemSyncNotify`
 - `ShopItemUpdate`
+- `ShopSubmitUnlockRecordChangedEvent`
 - `ShopUpdateNotify`
 - `ShortThrow`
 - `ShowChatInputFieldDuringCard`
@@ -955,6 +987,12 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `ShowHideResearchStuffEvent`
 - `ShowInsectInfoEvent`
 - `SignificanceMonitorEvent`
+- `SimulationBadgeLandAnchorsChangedEvent`
+- `SimulationBusinessNameChangedEvent`
+- `SimulationCardDisplayChangedEvent`
+- `SimulationCustomerAffinityChangedEvent`
+- `SimulationGuestRoomAssignmentWorldReset`
+- `SimulationOfflineSettlementShowRequestedEvent`
 - `SkateActionStartEvent`
 - `SkateChallengeStartedEvent`
 - `SkateCommandEvent`
@@ -964,8 +1002,10 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `SkateScoreBonusEvent`
 - `SkateStartedEvent`
 - `SkillRefreshEvent`
+- `SnowAccumulationPermissionChangedEvent`
 - `SocialDataUpdated`
 - `SongCollectOrDeleteEvent`
+- `SongCollectionRequestFinishedEvent`
 - `SongListUpdateEvent`
 - `SongListUpdateGUIEvent`
 - `SongRenameSucessEvent`
@@ -1022,9 +1062,11 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `TaskSubmitted`
 - `TaskTrackToast`
 - `TaskTrackUpdateUi`
+- `TaskTrackingRequested`
 - `TaskUpdated`
 - `TeaseCatEndEvent`
 - `TeaseCatStartResultEvent`
+- `TeaseDogChoiceWindowEvent`
 - `TeaseDogConfirmCommandEvent`
 - `TeaseDogEndCommandEvent`
 - `TeaseDogPlayEvent`
@@ -1057,18 +1099,23 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `UI_RotateCupSpeedUpEvent`
 - `UgcBookCancelLikeEvent`
 - `UgcBookCancelPublishEvent`
+- `UgcBookCancelPublishResponseEvent`
 - `UgcBookChangeNameEvent`
+- `UgcBookClaimResponseEvent`
 - `UgcBookCreateEvent`
 - `UgcBookDeleteEvent`
 - `UgcBookEndEditEvent`
 - `UgcBookGotEvent`
+- `UgcBookGuidQueryResponseEvent`
 - `UgcBookInvalidEvent`
 - `UgcBookLikeEvent`
 - `UgcBookPublishIllegalEvent`
+- `UgcBookPublishResponseEvent`
 - `UgcBookPublishResultEvent`
 - `UgcBookPublishSuccessEvent`
 - `UgcBookShowOffEvent`
 - `UgcBookTranslateDoneEvent`
+- `UgcHomeWorkMetadataChangedEvent`
 - `UgcItemRemoveEvent`
 - `UgcMarkerContentChanged`
 - `UgcMarkerDetailClosed`
@@ -1081,6 +1128,17 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `UgcRecordMakeSuccessEvent`
 - `UgcRecordRefreshUIEvent`
 - `UgcSetOpenFailEvent`
+- `UgcStallCloseRequestedEvent`
+- `UgcStallConsumeConfirmRequestedEvent`
+- `UgcStallOpenRequestedEvent`
+- `UgcStallPermissionChangedEvent`
+- `UgcStallRemovedEvent`
+- `UgcStallSaveResultEvent`
+- `UgcStallSceneDataChangedEvent`
+- `UgcStallViewClosedEvent`
+- `UgcStallViewedEvent`
+- `UgcStallWorkSafetyChangedEvent`
+- `UgcStallWorkViewedEvent`
 - `UnShieldEvent`
 - `UpdateAchievementDataEvent`
 - `UpdateActivityBPReward`
@@ -1152,6 +1210,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `WildAnimalCancelFeedCommandEvent`
 - `WildAnimalCancelInteractionCommandEvent`
 - `WildAnimalConfirmFeedCommandEvent`
+- `WildAnimalEmotionQueryResponseEvent`
 - `WildAnimalEmotionResponseEvent`
 - `WildAnimalFavoriteExpChangedEvent`
 - `WildAnimalFavoriteLvChangedEvent`
@@ -1159,13 +1218,16 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `WildAnimalInteractionEndEvent`
 - `WildAnimalInteractionInplaceEvent`
 - `WildAnimalPrepareInteractionResultEvent`
+- `WildAnimalTravelQueryResponseEvent`
 - `WildAnimalTravelResponseEvent`
 - `WildAnimalVisitEvent`
 - `WishingMeteorEvent`
+- `YuxinTextCheckCompletedEvent`
 
-## XDTDataAndProtocol.Events.GameSetting (14)
+## XDTDataAndProtocol.Events.GameSetting (15)
 
 - `SetAutoRemediationEvent`
+- `SetBloomEnabledEvent`
 - `SetCameraModeEvent`
 - `SetCameraSensitivityEvent`
 - `SetGameTargetFpsEvent`
@@ -1197,12 +1259,23 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `SocialFaceRemoveUiEvent`
 - `SocialFaceUpdateUiEvent`
 
+## XDTDataAndProtocol.ProtocolService.BuildCompetition (2)
+
+- `ContestCreationReminderTransportClosedEvent`
+- `ContestTeamBoardTransportClosedEvent`
+
+## XDTDataAndProtocol.ProtocolService.RecycleBin (3)
+
+- `RecycleBinChangedEvent`
+- `RecycleBinDeleteResultEvent`
+- `RecycleBinRestoreResultEvent`
+
 ## XDTDataAndProtocol.ProtocolService.RedPoint (2)
 
 - `RedPointEvent`
 - `RedPointNotify`
 
-## XDTDataAndProtocol.ProtocolService.Track (7)
+## XDTDataAndProtocol.ProtocolService.Track (8)
 
 - `RefreshTrackImmediately`
 - `RefreshTrackPath`
@@ -1210,6 +1283,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `SetUgcMarkerVisibleEvent`
 - `StartTrack`
 - `StopTrack`
+- `TrackPathUnavailable`
 - `UpdatePosition`
 
 ## XDTGUI.Module.Energy (3)
@@ -1240,8 +1314,8 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 
 ## XDTGUI.Module.SimulationBadge (3)
 
-- `SimulationBadgeDisplayRequestEvent`
 - `SimulationBadgeTrackChangedEvent`
+- `SimulationBadgeTrackQueryEvent`
 - `SimulationBadgesChangedEvent`
 
 ## XDTGUI.Module.Skill (2)
@@ -1257,6 +1331,10 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 ## XDTGUI.Module.Track (1)
 
 - `CreaseTrackUiEvent`
+
+## XDTGUI.New.Framework.Utils (1)
+
+- `PCInputLayerChangedEvent`
 
 ## XDTGame (1)
 
@@ -1277,13 +1355,17 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `UIPanelOpenEvent`
 - `UIPanelVisibilityChangedEvent`
 
+## XDTGame.Module.UgcContest (1)
+
+- `ContestQuestionnaireResultEvent`
+
 ## XDTGame.UI (32)
 
 - `ActivityPanelOpenWithChildIdRequestedEvent`
 - `BluePrintInfoOpenRequestedEvent`
 - `CameraControlPressedQueryEvent`
 - `CanvasMetricsQueryEvent`
-- `CanvasSnapStateRequestedEvent` — hooked by `HeartopiaComplete.PhotoSnapUi.cs` (Clean Photos; payload table in [GAME_EVENTS.md](GAME_EVENTS.md))
+- `CanvasSnapStateRequestedEvent`
 - `DeferredAlertShowRequestedEvent`
 - `EventPhoneCallShowRequestedEvent`
 - `FocusUIStackCloseRequestedEvent`
@@ -1316,21 +1398,50 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 
 - `BathBubblePanelBurstEvent`
 
+## XDTGame.UI.Logics.Book (2)
+
+- `BookClaimPresentationEvent`
+- `BookPublicationOwnerEvent`
+
 ## XDTGame.UI.Logics.Hud (1)
 
 - `MapHudModeFocusedEvent`
 
-## XDTGame.UI.Panel (6)
+## XDTGame.UI.Logics.Simulation (1)
+
+- `SimulationAreaDetailRequestedEvent`
+
+## XDTGame.UI.Modules.UgcStall (2)
+
+- `UgcHomeOrderableChangedEvent`
+- `UgcHomeOrderableQueryEvent`
+
+## XDTGame.UI.PadCursor (1)
+
+- `GamepadInnerPopupChangedEvent`
+
+## XDTGame.UI.Panel (12)
 
 - `ContinuousInteractionExitEvent`
 - `InterruptMoveForUi`
 - `PartyMarksByUiEvent`
+- `ScannerPhotoStoppedEvent`
 - `ShieldUpdateEvent`
+- `SimulationUpgradePanelClosedEvent`
+- `SimulationUpgradePanelOpenedEvent`
 - `TestDetainContentEvent`
+- `ToastShownEvent`
 - `WeddingOccupyCountChangedEvent`
+- `WinterCarnivalOpenCancelled`
+- `WinterCarnivalOpenRequested`
 
-## XDTGame.UI.Widget (7)
+## XDTGame.UI.ToolWheel (1)
 
+- `ToolWheelStateChangedEvent`
+
+## XDTGame.UI.Widget (9)
+
+- `HudChatCancelInputEvent`
 - `RefreshHandholdSkillJoyEvent`
 - `RefreshRodSkillJoyEvent`
 - `SelectCanvasPixel`
@@ -1338,6 +1449,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `SelectColor`
 - `SelectStamp`
 - `ShowGatherMarkEvent`
+- `ToolboxSlotKeysChangedEvent`
 
 ## XDTGameSystem (5)
 
@@ -1379,11 +1491,23 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `MapAreaUpdateEvent`
 - `TrackingUpdateEvent`
 
+## XDTGameSystem.GameplaySystem.Simulation (3)
+
+- `DailyReportRedPointChanged`
+- `ResidentNotificationChanged`
+- `SelfBusinessStarLevelRefreshed`
+
 ## XDTGameSystem.GameplaySystem.Social (1)
 
 - `SocialReportUpdateEvent`
 
-## XDTGameSystem.UI (336)
+## XDTGameSystem.GameplaySystem.UgcContest (3)
+
+- `ContestTeamBoardBindingLostEvent`
+- `ContestTeamBoardResultEvent`
+- `ContestTeamBoardTranslationResultEvent`
+
+## XDTGameSystem.UI (346)
 
 - `AchievementToastShowEvent`
 - `AchievementUnlockedNotifyEvent`
@@ -1460,6 +1584,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `CarouselModuleOpenedEvent`
 - `CatFeedOpenRequestedEvent`
 - `ChatStatusPromptVisibilityChangedEvent`
+- `ChristmasGiveGiftOpenEvent`
 - `CoinBusinessFeatureRequestedEvent`
 - `CookingOpenRequestedEvent`
 - `CraftCompositeOpenEvent`
@@ -1469,6 +1594,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `DeveloperUpgradeOpenEvent`
 - `DeveloperUpgradeRequestedEvent`
 - `DialogueSimpleOpenRequestedEvent`
+- `DiscountShopActivityOpenEvent`
 - `DisplayBoxOpenEvent`
 - `DogPlayReadyFinishedEvent`
 - `DrawSystemOpenEvent`
@@ -1482,6 +1608,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `EmojiReactionRequestedEvent`
 - `EventBonusPhaseShowEvent`
 - `EventProgressTipEvent`
+- `ExchangeStickerOpenEvent`
 - `FaceBagOpenRequestedEvent`
 - `FeatureOpenAlertRequestedEvent`
 - `FeatureOpenShowEvent`
@@ -1548,6 +1675,9 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `LeaveAreaTipShowRequestedEvent`
 - `LegacyFriendInteractionOpenRequestedEvent`
 - `LittlePonyBadgeCollectOpenEvent`
+- `LiveGuideActivityChanged`
+- `LiveGuideHudReady`
+- `LiveGuideOpenEvent`
 - `LoadingCloseRequestedEvent`
 - `LoadingClosedEvent`
 - `LoadingEndedEvent`
@@ -1561,6 +1691,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `LoginOpenRequestedEvent`
 - `MailViewCloseEvent`
 - `MainCameraClosedQueryEvent`
+- `MemoryAlbumOpenEvent`
 - `MetronomeOptionOpenEvent`
 - `MiniBattlePassDisplayRequestedEvent`
 - `MiniBattlePassOpenRequestedEvent`
@@ -1596,6 +1727,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `PartyMembershipChangedEvent`
 - `PartyProgressTipOpenEvent`
 - `PartySelfStartedNoticeRequestedEvent`
+- `PartySettlementRequestedEvent`
 - `PartyStartingNoticeRequestedEvent`
 - `PatternFireworkViewEvent`
 - `PayShopOpenRequestedEvent`
@@ -1608,6 +1740,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `PetPhotoResultOpenRequestedEvent`
 - `PetRewardCallingToastEvent`
 - `PhoneCallActionEvent`
+- `PhotoCheckinOpenEvent`
 - `PhotoFrameEditOpenEvent`
 - `PhotoFrameViewEvent`
 - `PhotoFrameViewOpenRequestedEvent`
@@ -1721,6 +1854,7 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 - `VerificationModeLostFocusEvent`
 - `WildAnimalLevelUpEvent`
 - `WildAnimalVisitNotifyEvent`
+- `WinterCarnivalOpenRequestedEvent`
 
 ## XDTLevelAndEntity.BaseSystem.EntitiesManager (2)
 
@@ -1731,13 +1865,9 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 
 - `GrassLayerEvent`
 
-## XDTLevelAndEntity.BaseSystem.RenderingManager (2)
+## XDTLevelAndEntity.Core.Craft (2)
 
-- `BakeFakePointAddedEvent`
-- `BakeFakePointRemovedEvent`
-
-## XDTLevelAndEntity.Core.Craft (1)
-
+- `BuildItemEditingSaveAbortedEvent`
 - `BuildOptionEvent`
 
 ## XDTLevelAndEntity.Game.Module.Bag (2)
@@ -1777,14 +1907,27 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 
 - `ImmersionStateEvent`
 
+## XDTLevelAndEntity.Game.Module.Photo (1)
+
+- `SingleCenteredHomePhotoRequestEvent`
+
 ## XDTLevelAndEntity.Game.Module.Social (1)
 
 - `KnockKnockDataChangeEvent`
 
-## XDTLevelAndEntity.Game.Module.UgcContest (2)
+## XDTLevelAndEntity.Game.Module.TvProgram (1)
 
+- `TvProgramCountdownQuery`
+
+## XDTLevelAndEntity.Game.Module.UgcContest (3)
+
+- `ContestCreationReminderChangedEvent`
 - `FriendAwardedWorksChangedEvent`
 - `TownAwardedWorksChangedEvent`
+
+## XDTLevelAndEntity.Gameplay.Component.MovePlatform (1)
+
+- `MotionOriginCaptured`
 
 ## XDTLevelAndEntity.Gameplay.Interaction (4)
 
@@ -1803,3 +1946,21 @@ Grouped by namespace. Regeneration script lives in [GAME_EVENTS.md](GAME_EVENTS.
 ## XDTLevelAndEntity.GameplaySystem (1)
 
 - `EnterFieldEvent`
+
+## XDTLevelAndEntity.GameplaySystem.GameActivity (1)
+
+- `PaidResourceBindingsChanged`
+
+## XDTLevelAndEntity.GameplaySystem.Weather (1)
+
+- `SourceApplyOutcome`
+
+## XDTLevelAndEntity.RenderSystem (2)
+
+- `BakeFakePointAddedEvent`
+- `BakeFakePointRemovedEvent`
+
+## XDTLevelAndEntity.Utils (2)
+
+- `GamepadInputModeChangedEvent`
+- `InputModeChangedEvent`

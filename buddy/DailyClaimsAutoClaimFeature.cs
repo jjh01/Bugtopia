@@ -176,6 +176,9 @@ namespace HeartopiaMod
         private const float DailyClaimsAutoHobbyPopupQuietSeconds = 8f;
         private const int DailyClaimsTaskUpdatedEventBytes = 8;   // uint taskNetId@0, int taskStaticId@4
         private const float DailyClaimsAutoWhalefallMinIntervalSeconds = 5f;
+        // Whimsy Resort Business Goals (SimulationTaskChain category 0) are game tasks with no
+        // red point. TaskUpdated is the same noisy signal Whalefall uses; the drain coalesces.
+        private const float DailyClaimsAutoSimulationGoalMinIntervalSeconds = 5f;
 
         // The Whalefall HUD dot is NOT a RedPointManager node — SeaCycleHudEntryWidget toggles it
         // straight from SeaCycleSystem.ShouldShowEntryRedPoint(), which is why the node sweep never
@@ -202,6 +205,29 @@ namespace HeartopiaMod
         private const string DailyClaimsFriendshipFireDataCreatedHookName =
             "DataCreated<FriendshipFireActivityComponent>";
         private const float DailyClaimsAutoFriendshipFireMinIntervalSeconds = 3f;
+
+        // Harvest of Gratitude snapshot apply. Event.Value holds lists, so payloadBytes is 0
+        // (the struct exceeds EventPayloadCap). Handler only arms the grouped pending flag.
+        private const string DailyClaimsGroupedMissionSnapshotHookName =
+            "Event<GroupedMissionSnapshotEvent>";
+        private const int DailyClaimsGroupedMissionSnapshotEventBytes = 0;
+        // TryGetSource misses while the grouped session is down or the entry is out of period.
+        // Without this backstop a re-armed pending flag would consume every 0.4 s drain and
+        // starve mail / town guide / catch-up sign-in.
+        private const float DailyClaimsAutoGroupedPaidResourceMinIntervalSeconds = 3f;
+
+        // Santa's Trail progress rewards. After a photo the client lights
+        // RedPointEnum.ActivityProgressRewardLine, whose parent ChildActivity is mapped
+        // only for Friendship Fire. UpdateActivityNodesProgress carries activityId (4 B);
+        // UpdateActivityNodesState carries nodes[] and exceeds EventPayloadCap, so it is
+        // hooked at payload 0. Drain filters activity 1160 through DailyClaimsAutoClaimActivity.
+        private const string DailyClaimsUpdateActivityNodesProgressEventName =
+            "XDTDataAndProtocol.Events.UpdateActivityNodesProgress";
+        private const int DailyClaimsUpdateActivityNodesProgressEventBytes = 4;
+        private const string DailyClaimsUpdateActivityNodesStateEventName =
+            "XDTDataAndProtocol.Events.UpdateActivityNodesState";
+        private const int DailyClaimsUpdateActivityNodesStateEventBytes = 0;
+        private const int DailyClaimsSantaTrailActivityId = 1160;
 
         private const string DailyClaimsAutoWorldReadyCallbackName = "DailyClaimsAutoClaim";
 
@@ -266,14 +292,19 @@ namespace HeartopiaMod
         private float dailyClaimsAutoStickerNextAllowedAt;
         private bool dailyClaimsAutoPendingFriendshipFire;
         private float dailyClaimsAutoFriendshipFireNextAllowedAt;
+        private bool dailyClaimsAutoPendingGroupedPaidResource;
+        private float dailyClaimsAutoGroupedPaidResourceNextAllowedAt;
+        private bool dailyClaimsAutoPendingSantaTrail;
         private bool dailyClaimsAutoPendingBattlePass;
         private float dailyClaimsAutoBattlePassNextAllowedAt;
         private bool dailyClaimsAutoPendingWhalefall;
+        private bool dailyClaimsAutoPendingSimulationGoal;
         private bool dailyClaimsAutoPendingHobby;
         private float dailyClaimsAutoHobbyNextAllowedAt;
         private float dailyClaimsAutoHobbyPopupQuietUntil;
         private bool dailyClaimsAutoHobbyPopupSuppressed;
         private float dailyClaimsAutoWhalefallNextAllowedAt;
+        private float dailyClaimsAutoSimulationGoalNextAllowedAt;
         private bool dailyClaimsAutoPendingSeaCycleUpgrade;
         private float dailyClaimsAutoSeaCycleNextAllowedAt;
         private float dailyClaimsAutoMailEchoUntil;
@@ -386,18 +417,30 @@ namespace HeartopiaMod
                     DailyClaimsLoopTaskUpdateEventBytes,
                     this.OnDailyClaimsAutoLoopTaskUpdateEvent);
                 bool friendshipFire = this.TryRegisterDailyClaimsFriendshipFireHooks();
+                bool groupedPaidResource = this.TryRegisterDailyClaimsGroupedPaidResourceHook();
+                bool santaTrailProgress = this.RegisterGameEventHook(
+                    DailyClaimsUpdateActivityNodesProgressEventName,
+                    DailyClaimsUpdateActivityNodesProgressEventBytes,
+                    this.OnDailyClaimsAutoSantaTrailProgressEvent);
+                bool santaTrailState = this.RegisterGameEventHook(
+                    DailyClaimsUpdateActivityNodesStateEventName,
+                    DailyClaimsUpdateActivityNodesStateEventBytes,
+                    this.OnDailyClaimsAutoSantaTrailStateEvent);
 
                 this.dailyClaimsAutoHooksRegistered =
                     redPoint || activityTasks || mail || dream || sticker || battlePass
                     || taskUpdated || seaCycle || socialReport || loopTask || hobby || puzzle
-                    || friendshipFire;
+                    || friendshipFire || groupedPaidResource || santaTrailProgress || santaTrailState;
                 this.DailyClaimsLog("auto-claim hooks registered: redPoint=" + redPoint
                     + " activityTasks=" + activityTasks + " mail=" + mail + " dream=" + dream
                     + " sticker=" + sticker + " battlePass=" + battlePass
                     + " taskUpdated=" + taskUpdated + " seaCycle=" + seaCycle
                     + " socialReport=" + socialReport + " loopTask=" + loopTask
                     + " hobby=" + hobby + " puzzle=" + puzzle
-                    + " friendshipFire=" + friendshipFire);
+                    + " friendshipFire=" + friendshipFire
+                    + " groupedPaidResource=" + groupedPaidResource
+                    + " santaTrailProgress=" + santaTrailProgress
+                    + " santaTrailState=" + santaTrailState);
 
                 if (!this.dailyClaimsAutoHooksRegistered)
                 {
@@ -405,6 +448,27 @@ namespace HeartopiaMod
                     // catch-up-only forever.
                     return false;
                 }
+            }
+
+            if (!this.gameEventHooksByName.ContainsKey(DailyClaimsGroupedMissionSnapshotHookName))
+            {
+                this.TryRegisterDailyClaimsGroupedPaidResourceHook();
+            }
+
+            if (!this.gameEventHooksByName.ContainsKey(DailyClaimsUpdateActivityNodesProgressEventName))
+            {
+                this.RegisterGameEventHook(
+                    DailyClaimsUpdateActivityNodesProgressEventName,
+                    DailyClaimsUpdateActivityNodesProgressEventBytes,
+                    this.OnDailyClaimsAutoSantaTrailProgressEvent);
+            }
+
+            if (!this.gameEventHooksByName.ContainsKey(DailyClaimsUpdateActivityNodesStateEventName))
+            {
+                this.RegisterGameEventHook(
+                    DailyClaimsUpdateActivityNodesStateEventName,
+                    DailyClaimsUpdateActivityNodesStateEventBytes,
+                    this.OnDailyClaimsAutoSantaTrailStateEvent);
             }
 
             // The pre-login red-point burst is already gone by now (see the file header), so queue a
@@ -426,6 +490,8 @@ namespace HeartopiaMod
             this.dailyClaimsAutoCatchUpTasks = true;
             this.dailyClaimsAutoCatchUpBattlePass = true;
             this.dailyClaimsAutoCatchUpWhalefall = true;
+            // TaskUpdated misses goals that were already CanSubmit at login.
+            this.dailyClaimsAutoPendingSimulationGoal = true;
             this.dailyClaimsAutoPendingTownGuide = true;
             this.dailyClaimsAutoPendingMail = true;
 
@@ -441,6 +507,15 @@ namespace HeartopiaMod
             // Friendship Fire ChildActivity dots are computed from the component that syncs at
             // login; DataUpdated has usually already fired before the closed-generic hook exists.
             this.dailyClaimsAutoPendingFriendshipFire = true;
+
+            // Grouped PaidResource snapshot apply is a closed Event<T> whose lists exceed
+            // EventPayloadCap, so the hook only arms a flag. Login sync usually lands before
+            // the hook exists, so world-ready also queues the catch-up pass.
+            this.dailyClaimsAutoPendingGroupedPaidResource = true;
+
+            // Santa's Trail WaitClaim nodes can already be lit at login; the progress/state
+            // events have usually already fired before these hooks exist.
+            this.dailyClaimsAutoPendingSantaTrail = true;
 
             // And for a hobby that was already sitting on enough exp when the session started.
             this.dailyClaimsAutoPendingHobby = true;
@@ -569,6 +644,9 @@ namespace HeartopiaMod
             // Fires on any state change of an operation-activity task, not just "became claimable",
             // so the drain re-checks the state before submitting.
             this.dailyClaimsAutoCatchUpTasks = true;
+            // Quest completion is what unlocks Harvest of Gratitude progress-bar nodes; the
+            // grouped snapshot follows this event.
+            this.dailyClaimsAutoPendingGroupedPaidResource = true;
         }
 
         private void OnDailyClaimsAutoSeaCycleLevelUpdatedEvent(GameEventSnapshot e)
@@ -593,6 +671,8 @@ namespace HeartopiaMod
             // whether the id is one of ours would pay that cost per dispatch. The drain checks the
             // seven ids once per interval instead.
             this.dailyClaimsAutoPendingWhalefall = true;
+            // Same coalescing rule: do not read the payload or call AuraMono here.
+            this.dailyClaimsAutoPendingSimulationGoal = true;
 
             // Dream tasks are game tasks too. DreamSystem lights DreamTaskReward from its own
             // TaskUpdated listener, and RefreshDreamEvent — the dream pass's only other trigger —
@@ -1275,6 +1355,61 @@ namespace HeartopiaMod
             }
 
             this.dailyClaimsAutoPendingFriendshipFire = true;
+        }
+
+        private void OnDailyClaimsAutoSantaTrailProgressEvent(GameEventSnapshot e)
+        {
+            if (!this.dailyClaimsAutoClaimEnabled)
+            {
+                return;
+            }
+
+            if (e.ReadInt32(0) == DailyClaimsSantaTrailActivityId)
+            {
+                this.dailyClaimsAutoPendingSantaTrail = true;
+            }
+        }
+
+        private void OnDailyClaimsAutoSantaTrailStateEvent(GameEventSnapshot e)
+        {
+            if (!this.dailyClaimsAutoClaimEnabled)
+            {
+                return;
+            }
+
+            this.dailyClaimsAutoPendingSantaTrail = true;
+        }
+
+        private bool TryRegisterDailyClaimsGroupedPaidResourceHook()
+        {
+            if (!this.EnsureAuraMonoApiReady() || !this.AttachAuraMonoThread())
+            {
+                return false;
+            }
+
+            IntPtr arg = this.FindAuraMonoClassByFullName(
+                "XDT.Scene.Shared.Modules.OperationActivityCenter.GroupedMissionSnapshotEvent");
+            if (arg == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            return this.TryRegisterDailyClaimsClosedDataHook(
+                "ScriptsRefactory.DataAndProtocol.Events.Event`1",
+                arg,
+                DailyClaimsGroupedMissionSnapshotEventBytes,
+                DailyClaimsGroupedMissionSnapshotHookName,
+                this.OnDailyClaimsAutoGroupedMissionSnapshotEvent);
+        }
+
+        private void OnDailyClaimsAutoGroupedMissionSnapshotEvent(GameEventSnapshot e)
+        {
+            if (!this.dailyClaimsAutoClaimEnabled)
+            {
+                return;
+            }
+
+            this.dailyClaimsAutoPendingGroupedPaidResource = true;
         }
 
         // Lit ChildActivity dots whose id is a FriendshipFire activity. Same shape as the sticker
@@ -2500,6 +2635,35 @@ namespace HeartopiaMod
                 return true;
             }
 
+            if (this.dailyClaimsAutoPendingGroupedPaidResource
+                && Time.realtimeSinceStartup >= this.dailyClaimsAutoGroupedPaidResourceNextAllowedAt)
+            {
+                this.dailyClaimsAutoPendingGroupedPaidResource = false;
+                this.dailyClaimsAutoGroupedPaidResourceNextAllowedAt =
+                    Time.realtimeSinceStartup + DailyClaimsAutoGroupedPaidResourceMinIntervalSeconds;
+                Breadcrumbs.Phase("dc.groupedpaid");
+                int groupedSent = this.DailyClaimsClaimGroupedPaidResourceRewards(
+                    out string groupedStatus,
+                    out bool groupedAwaitingSync);
+                if (groupedAwaitingSync)
+                {
+                    // Source or Capture is not Ready yet; the next snapshot / task refresh retries.
+                    // The interval above keeps that retry from occupying every drain slot.
+                    this.dailyClaimsAutoPendingGroupedPaidResource = true;
+                }
+
+                this.DailyClaimsAutoReport(groupedSent > 0, "harvest of gratitude", groupedStatus);
+                return true;
+            }
+
+            if (this.dailyClaimsAutoPendingSantaTrail)
+            {
+                this.dailyClaimsAutoPendingSantaTrail = false;
+                Breadcrumbs.Phase("dc.santatrail");
+                this.DailyClaimsAutoClaimActivity(DailyClaimsSantaTrailActivityId);
+                return true;
+            }
+
             if (this.dailyClaimsAutoPendingBattlePass
                 && Time.realtimeSinceStartup >= this.dailyClaimsAutoBattlePassNextAllowedAt)
             {
@@ -2599,6 +2763,17 @@ namespace HeartopiaMod
                 this.dailyClaimsAutoCatchUpWhalefall = false;
                 Breadcrumbs.Phase("dc.whalefall");
                 this.DailyClaimsAutoQueueWhalefallRequests();
+                return true;
+            }
+
+            if (this.dailyClaimsAutoPendingSimulationGoal
+                && Time.realtimeSinceStartup >= this.dailyClaimsAutoSimulationGoalNextAllowedAt)
+            {
+                this.dailyClaimsAutoPendingSimulationGoal = false;
+                this.dailyClaimsAutoSimulationGoalNextAllowedAt =
+                    Time.realtimeSinceStartup + DailyClaimsAutoSimulationGoalMinIntervalSeconds;
+                Breadcrumbs.Phase("dc.simgoal");
+                this.DailyClaimsAutoQueueSimulationGoals();
                 return true;
             }
 
@@ -2797,6 +2972,39 @@ namespace HeartopiaMod
             this.DailyClaimsAutoReport(queued > 0, "catch-up whalefall (queued=" + queued + ")", listStatus);
         }
 
+        // CanSubmit ids from GetAllTasks, kept only when TaskSystem.IsSimulationGoalTask is true.
+        // Mainline chains and ordinary CanSubmit tasks stay off this queue. Submit is the existing
+        // one-per-tick drain through TrySubmitDailyClaimsGameTask.
+        private void DailyClaimsAutoQueueSimulationGoals()
+        {
+            if (!this.dailyClaimsAutoClaimEnabled)
+            {
+                return;
+            }
+
+            List<int> buffer = this.dailyClaimsTaskIdBuffer;
+            if (!this.DailyClaimsTryCollectSubmittableTaskIds(buffer, out string listStatus))
+            {
+                this.DailyClaimsAutoReport(false, "simulation goals", listStatus);
+                return;
+            }
+
+            int queued = 0;
+            for (int i = 0; i < buffer.Count; i++)
+            {
+                int taskId = buffer[i];
+                if (!this.DailyClaimsIsSimulationGoalTask(taskId))
+                {
+                    continue;
+                }
+
+                this.DailyClaimsAutoEnqueueTask(taskId, 0, 0);
+                queued++;
+            }
+
+            this.DailyClaimsAutoReport(queued > 0, "simulation goals (queued=" + queued + ")", listStatus);
+        }
+
         private void OnDailyClaimsAutoPuzzleCheckinChanged(GameEventSnapshot e)
         {
             if (!this.dailyClaimsAutoClaimEnabled)
@@ -2878,6 +3086,12 @@ namespace HeartopiaMod
             for (int i = 0; i < alive.Count; i++)
             {
                 int activityId = alive[i];
+                if (this.DailyClaimsIsGroupedPaidResourceActivity(activityId))
+                {
+                    lines.Add("activityId=" + activityId + " skipped ReceiveReward (grouped PaidResource)");
+                    continue;
+                }
+
                 nodeParts.Clear();
                 if (!this.DailyClaimsTryGetActivityNodeStateNames(binding, activityId, nodeParts, out string nodeStatus))
                 {
@@ -2930,7 +3144,9 @@ namespace HeartopiaMod
             int sent = 0;
             List<string> nodeParts = this.dailyClaimsNodeStateBuffer;
             nodeParts.Clear();
-            if (this.DailyClaimsTryGetActivityNodeStateNames(binding, activityId, nodeParts, out string nodeStatus))
+            string nodeStatus = "grouped PaidResource ReceiveReward skipped";
+            if (!this.DailyClaimsIsGroupedPaidResourceActivity(activityId)
+                && this.DailyClaimsTryGetActivityNodeStateNames(binding, activityId, nodeParts, out nodeStatus))
             {
                 for (int n = 0; n < nodeParts.Count; n++)
                 {

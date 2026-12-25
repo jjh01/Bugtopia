@@ -20,6 +20,15 @@ namespace HeartopiaMod
         private const float DefaultSettleGraceSeconds = 3f;
         private const float MinSettleGraceSeconds = 0f;
         private const float MaxSettleGraceSeconds = 10f;
+        // Flat metres. 0 disables the early cut so the walker finishes on its own (~1.1 m).
+        public const float DefaultArriveDistanceMeters = 2.5f;
+        public const float MinArriveDistanceMeters = 0f;
+        public const float MaxArriveDistanceMeters = 8f;
+        // A walk the walker already ended still counts inside this flat distance.
+        // Floor stays above the walker's own ~1.1 m stand-off, so a normal finish is accepted.
+        public const float DefaultWalkerEndAcceptMeters = 6f;
+        public const float MinWalkerEndAcceptMeters = 1.5f;
+        public const float MaxWalkerEndAcceptMeters = 12f;
         // Solo farms publish LastInRangeCount only while they are scanning. Same window
         // CombinedFarmFeature.StepFishCensus uses before a published scan counts as current.
         private const float SoloScanFreshSeconds = 5f;
@@ -99,9 +108,17 @@ namespace HeartopiaMod
         private static readonly OneShotTravelCb oneShotCb = new OneShotTravelCb();
 
         private static bool active;
+        private static bool autoStopEnabled;
+        private static bool stopOnPrivateTownEnd = true;
+        private static int autoStopHours;
+        private static int autoStopMinutes;
+        private static int autoStopSeconds;
+        private static float autoStopAt = -1f;
         private static int routeIndex;
         private static float emptyWaitSeconds = DefaultEmptyWaitSeconds;
         private static float settleGraceSeconds = DefaultSettleGraceSeconds;
+        private static float arriveDistanceMeters = DefaultArriveDistanceMeters;
+        private static float walkerEndAcceptMeters = DefaultWalkerEndAcceptMeters;
         private static bool startNearest = true;
         private static bool legacyMigrated;
         private static float spotArrivedAt = -999f;
@@ -121,6 +138,16 @@ namespace HeartopiaMod
         private static readonly bool[] emptyAtLastScan = new bool[FarmCount];
 
         public static bool Active => active;
+        public static bool AutoStopEnabled => autoStopEnabled;
+        public static bool StopOnPrivateTownEnd => stopOnPrivateTownEnd;
+        public static int AutoStopHours => autoStopHours;
+        public static int AutoStopMinutes => autoStopMinutes;
+        public static int AutoStopSeconds => autoStopSeconds;
+        public static float AutoStopAt => autoStopAt;
+        public static int AutoStopTotalSeconds =>
+            Math.Max(0, autoStopHours) * 3600
+            + Math.Max(0, autoStopMinutes) * 60
+            + Math.Max(0, autoStopSeconds);
         public static bool Walking => RouteTravelHelper.Walking;
         public static string LastStatus =>
             (oneShotActive || (active && RouteTravelHelper.Travelling))
@@ -131,6 +158,8 @@ namespace HeartopiaMod
         public static int CategoryCount => categories.Count;
         public static float EmptyWaitSeconds => emptyWaitSeconds;
         public static float SettleGraceSeconds => settleGraceSeconds;
+        public static float ArriveDistanceMeters => arriveDistanceMeters;
+        public static float WalkerEndAcceptMeters => walkerEndAcceptMeters;
         // Seconds the current spot has been reported empty; -1 when inactive or not counting.
         public static float EmptyElapsedSeconds => active && emptySinceAt >= 0f ? Time.unscaledTime - emptySinceAt : -1f;
         public static bool StartNearest => startNearest;
@@ -146,9 +175,60 @@ namespace HeartopiaMod
             settleGraceSeconds = Mathf.Clamp(seconds, MinSettleGraceSeconds, MaxSettleGraceSeconds);
         }
 
+        public static void SetArriveDistanceMeters(float meters)
+        {
+            arriveDistanceMeters = Mathf.Clamp(meters, MinArriveDistanceMeters, MaxArriveDistanceMeters);
+        }
+
+        public static void SetWalkerEndAcceptMeters(float meters)
+        {
+            walkerEndAcceptMeters = Mathf.Clamp(meters, MinWalkerEndAcceptMeters, MaxWalkerEndAcceptMeters);
+        }
+
         public static void SetStartNearest(bool value)
         {
             startNearest = value;
+        }
+
+        public static void SetAutoStopEnabled(bool value)
+        {
+            autoStopEnabled = value;
+            ArmAutoStopDeadline();
+        }
+
+        public static void SetStopOnPrivateTownEnd(bool value)
+        {
+            stopOnPrivateTownEnd = value;
+        }
+
+        public static void SetAutoStopHours(int value)
+        {
+            autoStopHours = Mathf.Clamp(value, 0, 23);
+            ArmAutoStopDeadline();
+        }
+
+        public static void SetAutoStopMinutes(int value)
+        {
+            autoStopMinutes = Mathf.Clamp(value, 0, 59);
+            ArmAutoStopDeadline();
+        }
+
+        public static void SetAutoStopSeconds(int value)
+        {
+            autoStopSeconds = Mathf.Clamp(value, 0, 59);
+            ArmAutoStopDeadline();
+        }
+
+        // Idle leaves the latch. An active edit re-samples now + duration; turning the timer off clears it.
+        private static void ArmAutoStopDeadline()
+        {
+            if (!active)
+            {
+                return;
+            }
+
+            int seconds = AutoStopTotalSeconds;
+            autoStopAt = autoStopEnabled && seconds > 0 ? Time.unscaledTime + seconds : -1f;
         }
 
         public static void SetLegacyMigrated(bool value)
@@ -796,6 +876,7 @@ namespace HeartopiaMod
             }
 
             active = true;
+            ArmAutoStopDeadline();
             worldNotReadySince = -1f;
             emptySinceAt = -1f;
             retargetAfterWorld = false;
@@ -810,6 +891,7 @@ namespace HeartopiaMod
 
         public static void Stop(HeartopiaComplete host)
         {
+            autoStopAt = -1f;
             CancelOneShot(host, "route stopped");
             if (!active)
             {
@@ -829,6 +911,7 @@ namespace HeartopiaMod
         // Used by disable-all / stop-all paths.
         public static void ForceStop(HeartopiaComplete host)
         {
+            autoStopAt = -1f;
             CancelOneShot(host, "force stop");
             Stop(host);
         }
@@ -896,6 +979,13 @@ namespace HeartopiaMod
         {
             if (host == null)
             {
+                return;
+            }
+
+            if (active && autoStopEnabled && autoStopAt > 0f && Time.unscaledTime >= autoStopAt)
+            {
+                Stop(host);
+                Notify(host, "Gather Locations auto-stopped (timer)", new Color(1f, 0.75f, 0.45f));
                 return;
             }
 
@@ -1079,7 +1169,7 @@ namespace HeartopiaMod
         {
             switch (farm)
             {
-                case FarmFish: return AutoFishingFarm.IsEnabled;
+                case FarmFish: return AutoFishingFarm.IsEnabled && !AutoFishingFarm.IsSuspended;
                 case FarmInsect: return InsectNetFarm.IsEnabled && !InsectNetFarm.IsSuspended;
                 case FarmBird: return BirdNetFarm.IsEnabled && !BirdNetFarm.IsSuspended;
                 default: return false;

@@ -10,6 +10,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Globalization;
 using System.Text;
 using System.Xml;
 using System.Xml.Serialization;
@@ -104,6 +105,8 @@ namespace HeartopiaMod
             {
                 serializer.Serialize(writer, data);
             }
+
+            this.LogConfigChangesAfterSave(data);
         }
 
         private void PopulateKeybindConfig(KeybindConfigData data)
@@ -192,7 +195,6 @@ namespace HeartopiaMod
             data.keyFurnitureLightsOn = (int)this.keyFurnitureLightsOn;
             data.keyFurnitureLightsOff = (int)this.keyFurnitureLightsOff;
             data.noclipSpeed = this.noclipSpeed;
-            data.noclipBoostMultiplier = this.noclipBoostMultiplier;
             data.areaLoadDelay = this.areaLoadDelay;
             data.auraCollectWaitTimeout = this.auraCollectWaitTimeout;
             data.foragingTeleportDelaySeconds = this.foragingTeleportDelaySeconds;
@@ -274,6 +276,7 @@ namespace HeartopiaMod
             data.wildAnimalFeedSkipFiveStarFood = this.wildAnimalFeedSkipFiveStarFood;
             data.wildAnimalFeedSkipRareFood = this.wildAnimalFeedSkipRareFood;
             data.wildAnimalFeedSkipEgg = this.wildAnimalFeedSkipEgg;
+            data.wildAnimalFeedPreferSimpleFood = this.wildAnimalFeedPreferSimpleFood;
             data.autoLikeOwnHome = this.autoLikeOwnHome;
             data.craftDirectSendEnabled = this.craftDirectSendEnabled;
             data.interactObstacleBypassEnabled = this.interactObstacleBypassEnabled;
@@ -389,13 +392,14 @@ namespace HeartopiaMod
             data.bubbleBubblesPerMinute = this.bubbleBubblesPerMinute;
             data.bubbleSpawnAtPlayerEnabled = this.bubbleSpawnAtPlayerEnabled;
             data.autoBubbleCollectEnabled = this.autoBubbleCollectEnabled;
-            data.autoBubbleCollectRadius = this.autoBubbleCollectRadius;
+            data.autoBubbleCollectRadius = AutoBubbleCollectRadiusMeters;
             data.petFeedScanRadiusMeters = this.petFeedScanRadiusMeters;
             data.petFeedSkipRareFood = this.petFeedSkipRareFood;
             data.petFeedFoodByPet = this.SerializePetFeedFoodPrefs();
             // netCookInterval not saved anymore (COOK DELAY slider removed 2026-11-01).
             data.netCookScanRadiusMeters = this.netCookScanRadiusMeters;
             data.netCookAutoAssist = this.netCookAutoAssist;
+            data.netCookAssistFriendsOnly = this.netCookAssistFriendsOnly;
             data.netCookMiniGameOnly = false; // legacy key — write false so a stale true never re-migrates
             data.netCookMoveIngredients = this.netCookMoveIngredients;
             data.netCookRememberStoves = this.netCookRememberStoves;
@@ -435,6 +439,8 @@ namespace HeartopiaMod
             data.autoFishServerSide = this.GetServerSideFishingEnabled();
             data.locationsEmptyWaitSeconds = GatherLocationsFeature.EmptyWaitSeconds;
             data.locationsSettleGraceSeconds = GatherLocationsFeature.SettleGraceSeconds;
+            data.locationsArriveDistanceMeters = GatherLocationsFeature.ArriveDistanceMeters;
+            data.locationsWalkerEndAcceptMeters = GatherLocationsFeature.WalkerEndAcceptMeters;
             data.locationsStartNearest = GatherLocationsFeature.StartNearest;
             data.fishingRouteCustomOnly = false;
             data.autoFishReelMaxDuration = -1f;
@@ -443,14 +449,8 @@ namespace HeartopiaMod
             data.insectCatchCooldown = InsectNetFarm.GetCatchCooldown();
             data.insectScanRange = InsectNetFarm.GetScanRange();
             data.insectBatchSize = InsectNetFarm.GetBatchSize();
-            data.insectTeleportEnabled = InsectNetFarm.GetTeleportEnabled();
             data.insectSpawnNearPlayerEnabled = InsectNetFarm.GetSpawnNearPlayerEnabled();
             data.insectCatchPositionAheadEnabled = InsectNetFarm.GetCatchPositionAheadEnabled();
-            data.insectPauseTeleportOnTriggersEnabled = InsectNetFarm.GetPauseTeleportOnTriggersEnabled();
-            data.insectPauseTeleportOnRepairEnabled = InsectNetFarm.GetPauseTeleportOnRepairEnabled();
-            data.insectPauseTeleportOnEatEnabled = InsectNetFarm.GetPauseTeleportOnEatEnabled();
-            data.insectRepairTeleportPauseSeconds = InsectNetFarm.GetRepairTeleportPauseSeconds();
-            data.insectEatTeleportPauseSeconds = InsectNetFarm.GetEatTeleportPauseSeconds();
             data.insectsIgnoreAlert = this.insectsIgnoreAlert;
             data.combinedFarmEnabled = CombinedFarmFeature.GetCoordinationEnabled();
             data.combinedFarmRepairStowedTools = CombinedFarmFeature.GetRepairStowedToolsEnabled();
@@ -518,9 +518,72 @@ namespace HeartopiaMod
             data.autoSellHideBagItems = this.autoSellHideBagItems;
             data.autoSellSelectedStaticId = this.autoSellSelectedStaticId;
             data.autoSellSelectedStar = this.autoSellSelectedStar;
+            data.autoSellSelectInsects = this.autoSellSelectInsects;
+            data.autoSellSelectFish = this.autoSellSelectFish;
+            data.autoSellSelectBirds = this.autoSellSelectBirds;
+            data.autoSellSelectFood = this.autoSellSelectFood;
+            data.autoSellStarMax = this.autoSellStarMax;
             data.autoSellInterval = this.autoSellInterval;
             data.autoSellScanSource = this.autoSellScanSource;
             data.autoSellFestivalTokensEnabled = this.autoSellFestivalTokensEnabled;
+        }
+
+        private void ApplyResortAutoConfirmConfig(UnifiedConfigData config)
+        {
+            if (config == null)
+            {
+                return;
+            }
+
+            this.resortAutoConfirmPlacedEnabled = config.resortAutoConfirmPlacedEnabled;
+            this.resortAutoConfirmLandEnabled = config.resortAutoConfirmLandEnabled;
+            this.resortAutoRepairEnabled = config.resortAutoRepairEnabled;
+            this.resortAutoRepairGuestEnabled = config.resortAutoRepairGuestEnabled;
+            this.resortAutoRepairTriggerPercent = Mathf.Clamp(config.resortAutoRepairTriggerPercent, 0, 100);
+            this.simulationShopPriceSortEnabled = config.simulationShopPriceSortEnabled;
+            simulationShopPriceSortActive = this.simulationShopPriceSortEnabled && simulationShopPriceSortDetour != null;
+            try
+            {
+                string path = this.GetConfigPath();
+                if (!File.Exists(path))
+                {
+                    return;
+                }
+
+                string xml = File.ReadAllText(path);
+                if (xml.IndexOf("resortAutoConfirmPlacedEnabled", StringComparison.Ordinal) < 0)
+                {
+                    this.resortAutoConfirmPlacedEnabled = true;
+                }
+
+                if (xml.IndexOf("resortAutoConfirmLandEnabled", StringComparison.Ordinal) < 0)
+                {
+                    this.resortAutoConfirmLandEnabled = true;
+                }
+
+                if (xml.IndexOf("resortAutoRepairEnabled", StringComparison.Ordinal) < 0)
+                {
+                    this.resortAutoRepairEnabled = true;
+                }
+
+                if (xml.IndexOf("resortAutoRepairGuestEnabled", StringComparison.Ordinal) < 0)
+                {
+                    this.resortAutoRepairGuestEnabled = false;
+                }
+
+                if (xml.IndexOf("resortAutoRepairTriggerPercent", StringComparison.Ordinal) < 0)
+                {
+                    this.resortAutoRepairTriggerPercent = 0;
+                }
+
+                if (xml.IndexOf("simulationShopPriceSortEnabled", StringComparison.Ordinal) < 0)
+                {
+                    this.simulationShopPriceSortEnabled = false;
+                }
+            }
+            catch
+            {
+            }
         }
 
         private void ApplyKeybindConfig(KeybindConfigData data)
@@ -628,7 +691,6 @@ namespace HeartopiaMod
             this.keyFurnitureLightsOn = (KeyCode)data.keyFurnitureLightsOn;
             this.keyFurnitureLightsOff = (KeyCode)data.keyFurnitureLightsOff;
             this.noclipSpeed = data.noclipSpeed;
-            this.noclipBoostMultiplier = data.noclipBoostMultiplier;
             this.areaLoadDelay = data.areaLoadDelay;
             this.auraCollectWaitTimeout = Mathf.Clamp(
                 data.auraCollectWaitTimeout > 0f ? data.auraCollectWaitTimeout : 12f,
@@ -643,10 +705,9 @@ namespace HeartopiaMod
             this.farmWalkKeepFinalNode = data.farmWalkKeepFinalNode;
             this.farmWalkUseVehicleEnabled = data.farmWalkUseVehicleEnabled;
             this.farmWalkVehicleFixEnabled = data.farmWalkVehicleFixEnabled;
-            // A pre-existing Config.xml has no entry for this — a raw 0 would put the slider under
-            // its own floor, so an unset value falls back to the default rather than being clamped
-            // to 10 m and silently changing what "long haul" means.
-            this.farmWalkVehicleMinDistance = data.farmWalkVehicleMinDistance <= 0f
+            // Absent from a pre-existing Config.xml = the field's -1 initializer; fall back to the
+            // default instead of the floor. 0 is a legal value (floor = 0).
+            this.farmWalkVehicleMinDistance = data.farmWalkVehicleMinDistance < 0f
                 ? 50f
                 : Mathf.Clamp(data.farmWalkVehicleMinDistance,
                     FarmWalkVehicleMinDistanceFloor, FarmWalkVehicleMinDistanceCeiling);
@@ -744,6 +805,7 @@ namespace HeartopiaMod
             this.wildAnimalFeedSkipFiveStarFood = data.wildAnimalFeedSkipFiveStarFood;
             this.wildAnimalFeedSkipRareFood = data.wildAnimalFeedSkipRareFood;
             this.wildAnimalFeedSkipEgg = data.wildAnimalFeedSkipEgg;
+            this.wildAnimalFeedPreferSimpleFood = data.wildAnimalFeedPreferSimpleFood;
             this.autoLikeOwnHome = data.autoLikeOwnHome;
             this.craftDirectSendEnabled = data.craftDirectSendEnabled;
             this.interactObstacleBypassEnabled = data.interactObstacleBypassEnabled;
@@ -874,13 +936,14 @@ namespace HeartopiaMod
             this.bubbleBubblesPerMinute = Mathf.Clamp(data.bubbleBubblesPerMinute, 0f, 100f);
             this.bubbleSpawnAtPlayerEnabled = data.bubbleSpawnAtPlayerEnabled;
             this.autoBubbleCollectEnabled = data.autoBubbleCollectEnabled;
-            this.autoBubbleCollectRadius = Mathf.Clamp(data.autoBubbleCollectRadius, 0f, 100f);
+            // autoBubbleCollectRadius is fixed at AutoBubbleCollectRadiusMeters. The saved element is ignored.
             this.petFeedScanRadiusMeters = Mathf.Clamp(data.petFeedScanRadiusMeters > 0f ? data.petFeedScanRadiusMeters : PetFeedDefaultScanRadiusMeters, PetFeedMinScanRadiusMeters, PetFeedMaxScanRadiusMeters);
             this.petFeedSkipRareFood = data.petFeedSkipRareFood;
             this.DeserializePetFeedFoodPrefs(data.petFeedFoodByPet);
             // netCookInterval key is ignored on load (COOK DELAY slider removed 2026-11-01).
             this.netCookScanRadiusMeters = Mathf.Clamp(data.netCookScanRadiusMeters > 0f ? data.netCookScanRadiusMeters : NetCookDefaultScanRadiusMeters, NetCookMinScanRadiusMeters, NetCookMaxScanRadiusMeters);
             this.netCookAutoAssist = data.netCookAutoAssist || data.netCookMiniGameOnly; // legacy key migrates in
+            this.netCookAssistFriendsOnly = data.netCookAssistFriendsOnly; // missing element keeps the ConfigTypes default (true)
             this.netCookMoveIngredients = data.netCookMoveIngredients;
             this.netCookRememberStoves = data.netCookRememberStoves;
             this.netCookSlotManualMode = data.netCookSlotManualMode;
@@ -957,26 +1020,21 @@ namespace HeartopiaMod
             {
                 GatherLocationsFeature.SetSettleGraceSeconds(data.locationsSettleGraceSeconds);
             }
+            if (data.locationsArriveDistanceMeters >= 0f)
+            {
+                GatherLocationsFeature.SetArriveDistanceMeters(data.locationsArriveDistanceMeters);
+            }
+            if (data.locationsWalkerEndAcceptMeters >= 0f)
+            {
+                GatherLocationsFeature.SetWalkerEndAcceptMeters(data.locationsWalkerEndAcceptMeters);
+            }
             GatherLocationsFeature.SetStartNearest(data.locationsStartNearest);
             if (data.insectBatchSize > 0)
             {
                 InsectNetFarm.SetBatchSize(data.insectBatchSize);
             }
-            InsectNetFarm.SetTeleportEnabled(data.insectTeleportEnabled);
             InsectNetFarm.SetSpawnNearPlayerEnabled(data.insectSpawnNearPlayerEnabled);
             InsectNetFarm.SetCatchPositionAheadEnabled(data.insectCatchPositionAheadEnabled);
-            InsectNetFarm.SetPauseTeleportOnTriggersEnabled(
-                data.insectPauseTeleportOnTriggersEnabled ||
-                data.insectPauseTeleportOnRepairEnabled ||
-                data.insectPauseTeleportOnEatEnabled);
-            if (data.insectRepairTeleportPauseSeconds > 0f)
-            {
-                InsectNetFarm.SetRepairTeleportPauseSeconds(data.insectRepairTeleportPauseSeconds);
-            }
-            if (data.insectEatTeleportPauseSeconds > 0f)
-            {
-                InsectNetFarm.SetEatTeleportPauseSeconds(data.insectEatTeleportPauseSeconds);
-            }
             this.insectsIgnoreAlert = data.insectsIgnoreAlert;
             this.RequestCalmCreaturesApply();
             CombinedFarmFeature.SetCoordinationEnabled(data.combinedFarmEnabled);
@@ -1087,7 +1145,18 @@ namespace HeartopiaMod
             this.autoSellHideBagItems = hasAutoSellConfig && data.autoSellHideBagItems;
             this.autoSellSelectedStaticId = Mathf.Max(0, data.autoSellSelectedStaticId);
             this.autoSellSelectedStar = Mathf.Clamp(data.autoSellSelectedStar, 0, 5);
-            this.autoSellInterval = Mathf.Clamp(data.autoSellInterval > 0f ? data.autoSellInterval : 5f, 1f, 120f);
+            this.autoSellSelectInsects = data.autoSellSelectInsects;
+            this.autoSellSelectFish = data.autoSellSelectFish;
+            this.autoSellSelectBirds = data.autoSellSelectBirds;
+            this.autoSellSelectFood = data.autoSellSelectFood;
+            // Absent on old configs, so the deserializer leaves 0. That is outside 1..5 and means 5.
+            this.autoSellStarMax = (data.autoSellStarMax >= 1 && data.autoSellStarMax <= 5)
+                ? data.autoSellStarMax
+                : 5;
+            this.autoSellInterval = Mathf.Clamp(
+                data.autoSellInterval > 0f ? data.autoSellInterval : AutoSellIntervalMinSeconds,
+                AutoSellIntervalMinSeconds,
+                AutoSellIntervalMaxSeconds);
             this.autoSellScanSource = Mathf.Clamp(data.autoSellScanSource, 0, 2);
             this.autoSellFestivalTokensEnabled = data.autoSellFestivalTokensEnabled;
         }
@@ -1101,6 +1170,12 @@ namespace HeartopiaMod
             if (data.BirdFarm == null) data.BirdFarm = new BirdFarmConfigData();
             BirdNetFarm.PopulateBirdFarmConfig(data.BirdFarm);
             data.Language = string.IsNullOrWhiteSpace(this.selectedLanguage) ? "en" : this.selectedLanguage;
+            data.resortAutoConfirmPlacedEnabled = this.resortAutoConfirmPlacedEnabled;
+            data.resortAutoConfirmLandEnabled = this.resortAutoConfirmLandEnabled;
+            data.resortAutoRepairEnabled = this.resortAutoRepairEnabled;
+            data.resortAutoRepairGuestEnabled = this.resortAutoRepairGuestEnabled;
+            data.resortAutoRepairTriggerPercent = this.resortAutoRepairTriggerPercent;
+            data.simulationShopPriceSortEnabled = this.simulationShopPriceSortEnabled;
 
             data.CustomTeleports = new List<CustomTeleportEntry>();
             foreach (CustomTeleportEntry entry in this.customTeleportList)
@@ -1169,6 +1244,7 @@ namespace HeartopiaMod
                 if (config != null)
                 {
                     this.ApplyKeybindConfig(config.Keybinds);
+                    this.ApplyResortAutoConfirmConfig(config);
                     this.CommitDarwinMenuHotkeyDefault(config);
                     // Game-key overrides can't be applied here — the InputActionAsset does not
                     // exist until a world does, so this only parks them on the world-ready gate.
@@ -1222,7 +1298,7 @@ namespace HeartopiaMod
                         else if (line.Contains("keyAutoIceSkating")) this.keyAutoIceSkating = (KeyCode)GetJsonInt(line, "\"keyAutoIceSkating\":");
                         else if (line.Contains("keyNoclip")) this.keyNoclip = (KeyCode)GetJsonInt(line, "\"keyNoclip\":");
                         else if (line.Contains("noclipSpeed")) this.noclipSpeed = GetJsonFloat(line, "\"noclipSpeed\":");
-                        else if (line.Contains("noclipBoostMultiplier")) this.noclipBoostMultiplier = GetJsonFloat(line, "\"noclipBoostMultiplier\":");
+                        // legacy noclipBoostMultiplier is ignored (boost slider removed)
                         else if (line.Contains("areaLoadDelay")) this.areaLoadDelay = GetJsonInt(line, "\"areaLoadDelay\":");
                         else if (line.Contains("auraCollectWaitTimeout")) this.auraCollectWaitTimeout = Mathf.Clamp(GetJsonFloat(line, "\"auraCollectWaitTimeout\":"), 4f, 30f);
                         else if (line.Contains("foragingTeleportDelaySeconds")) this.foragingTeleportDelaySeconds = Mathf.Clamp(GetJsonFloat(line, "\"foragingTeleportDelaySeconds\":"), 0f, 10f);
@@ -1274,7 +1350,7 @@ namespace HeartopiaMod
                         else if (line.Contains("snowMachineScanRadius")) this.snowMachineScanRadius = Mathf.Clamp(GetJsonFloat(line, "\"snowMachineScanRadius\":"), SnowMachineRadiusMin, SnowMachineRadiusMax);
                         else if (line.Contains("bubbleSpawnAtPlayerEnabled")) this.bubbleSpawnAtPlayerEnabled = GetJsonInt(line, "\"bubbleSpawnAtPlayerEnabled\":") != 0;
                         else if (line.Contains("autoBubbleCollectEnabled")) this.autoBubbleCollectEnabled = GetJsonInt(line, "\"autoBubbleCollectEnabled\":") != 0;
-                        else if (line.Contains("autoBubbleCollectRadius")) this.autoBubbleCollectRadius = Mathf.Clamp(GetJsonFloat(line, "\"autoBubbleCollectRadius\":"), 0f, 100f);
+                        // legacy autoBubbleCollectRadius is ignored (fixed at AutoBubbleCollectRadiusMeters)
             else if (line.Contains("petFeedFoodByPet")) this.DeserializePetFeedFoodPrefs(GetJsonString(line, "\"petFeedFoodByPet\":"));
             else if (line.Contains("petFeedSkipRareFood")) this.petFeedSkipRareFood = line.IndexOf("true", StringComparison.OrdinalIgnoreCase) >= 0 || GetJsonInt(line, "\"petFeedSkipRareFood\":") != 0;
             else if (line.Contains("petFeedScanRadiusMeters")) this.petFeedScanRadiusMeters = Mathf.Clamp(GetJsonFloat(line, "\"petFeedScanRadiusMeters\":"), PetFeedMinScanRadiusMeters, PetFeedMaxScanRadiusMeters);
@@ -1295,6 +1371,8 @@ namespace HeartopiaMod
                     this.netCookAutoAssist = true;
                 }
             }
+            // A missing key leaves the field at its default (true) — friends-only assist is ON unless saved off.
+            else if (line.Contains("netCookAssistFriendsOnly")) this.netCookAssistFriendsOnly = line.IndexOf("true", StringComparison.OrdinalIgnoreCase) >= 0 || GetJsonInt(line, "\"netCookAssistFriendsOnly\":") != 0;
             else if (line.Contains("netCookMoveIngredients")) this.netCookMoveIngredients = line.IndexOf("true", StringComparison.OrdinalIgnoreCase) >= 0 || GetJsonInt(line, "\"netCookMoveIngredients\":") != 0;
             else if (line.Contains("netCookRememberStoves")) this.netCookRememberStoves = line.IndexOf("true", StringComparison.OrdinalIgnoreCase) >= 0 || GetJsonInt(line, "\"netCookRememberStoves\":") != 0;
             else if (line.Contains("netCookCaptureOwnOnly")) this.netCookCaptureOwnOnly = line.IndexOf("true", StringComparison.OrdinalIgnoreCase) >= 0 || GetJsonInt(line, "\"netCookCaptureOwnOnly\":") != 0;
@@ -1325,14 +1403,8 @@ namespace HeartopiaMod
                         else if (line.Contains("insectCatchCooldown")) InsectNetFarm.SetCatchCooldown(GetJsonFloat(line, "\"insectCatchCooldown\":"));
                         else if (line.Contains("insectScanRange")) InsectNetFarm.SetScanRange(GetJsonFloat(line, "\"insectScanRange\":"));
                         else if (line.Contains("insectBatchSize")) InsectNetFarm.SetBatchSize(GetJsonInt(line, "\"insectBatchSize\":"));
-                        else if (line.Contains("insectTeleportEnabled")) InsectNetFarm.SetTeleportEnabled(GetJsonInt(line, "\"insectTeleportEnabled\":") != 0);
                         else if (line.Contains("insectSpawnNearPlayerEnabled")) InsectNetFarm.SetSpawnNearPlayerEnabled(GetJsonInt(line, "\"insectSpawnNearPlayerEnabled\":") != 0);
                         else if (line.Contains("insectCatchPositionAheadEnabled")) InsectNetFarm.SetCatchPositionAheadEnabled(GetJsonInt(line, "\"insectCatchPositionAheadEnabled\":") != 0);
-                        else if (line.Contains("insectPauseTeleportOnTriggersEnabled")) InsectNetFarm.SetPauseTeleportOnTriggersEnabled(GetJsonInt(line, "\"insectPauseTeleportOnTriggersEnabled\":") != 0);
-                        else if (line.Contains("insectPauseTeleportOnRepairEnabled")) InsectNetFarm.SetPauseTeleportOnRepairEnabled(GetJsonInt(line, "\"insectPauseTeleportOnRepairEnabled\":") != 0);
-                        else if (line.Contains("insectPauseTeleportOnEatEnabled")) InsectNetFarm.SetPauseTeleportOnEatEnabled(GetJsonInt(line, "\"insectPauseTeleportOnEatEnabled\":") != 0);
-                        else if (line.Contains("insectRepairTeleportPauseSeconds")) InsectNetFarm.SetRepairTeleportPauseSeconds(GetJsonFloat(line, "\"insectRepairTeleportPauseSeconds\":"));
-                        else if (line.Contains("insectEatTeleportPauseSeconds")) InsectNetFarm.SetEatTeleportPauseSeconds(GetJsonFloat(line, "\"insectEatTeleportPauseSeconds\":"));
                         else if (line.Contains("combinedFarmEnabled")) CombinedFarmFeature.SetCoordinationEnabled(GetJsonInt(line, "\"combinedFarmEnabled\":") != 0);
                         else if (line.Contains("combinedFarmRepairStowedTools")) CombinedFarmFeature.SetRepairStowedToolsEnabled(GetJsonInt(line, "\"combinedFarmRepairStowedTools\":") != 0);
                         else if (line.Contains("combinedFarmEmptySliceSeconds")) CombinedFarmFeature.SetEmptySliceSeconds(GetJsonFloat(line, "\"combinedFarmEmptySliceSeconds\":"));
@@ -1386,6 +1458,12 @@ namespace HeartopiaMod
                         else if (line.Contains("autoRepairTriggerPercent")) this.autoRepairTriggerPercent = Mathf.Clamp(GetJsonInt(line, "\"autoRepairTriggerPercent\":"), 1, 100);
                         else if (line.Contains("autoEatFoodType")) this.autoEatFoodType = Mathf.Clamp(GetJsonInt(line, "\"autoEatFoodType\":"), 0, this.autoEatFoodOptions.Length - 1);
                         else if (line.Contains("repairTeleportBackEnabled")) this.repairTeleportBackEnabled = GetJsonInt(line, "\"repairTeleportBackEnabled\":") != 0;
+                        else if (line.Contains("resortAutoConfirmPlacedEnabled")) this.resortAutoConfirmPlacedEnabled = line.IndexOf("true", StringComparison.OrdinalIgnoreCase) >= 0 || GetJsonInt(line, "\"resortAutoConfirmPlacedEnabled\":") != 0;
+                        else if (line.Contains("resortAutoConfirmLandEnabled")) this.resortAutoConfirmLandEnabled = line.IndexOf("true", StringComparison.OrdinalIgnoreCase) >= 0 || GetJsonInt(line, "\"resortAutoConfirmLandEnabled\":") != 0;
+                        else if (line.Contains("resortAutoRepairGuestEnabled")) this.resortAutoRepairGuestEnabled = line.IndexOf("true", StringComparison.OrdinalIgnoreCase) >= 0 || GetJsonInt(line, "\"resortAutoRepairGuestEnabled\":") != 0;
+                        else if (line.Contains("resortAutoRepairTriggerPercent")) this.resortAutoRepairTriggerPercent = Mathf.Clamp(GetJsonInt(line, "\"resortAutoRepairTriggerPercent\":"), 0, 100);
+                        else if (line.Contains("resortAutoRepairEnabled")) this.resortAutoRepairEnabled = line.IndexOf("true", StringComparison.OrdinalIgnoreCase) >= 0 || GetJsonInt(line, "\"resortAutoRepairEnabled\":") != 0;
+                        else if (line.Contains("simulationShopPriceSortEnabled")) this.simulationShopPriceSortEnabled = line.IndexOf("true", StringComparison.OrdinalIgnoreCase) >= 0 || GetJsonInt(line, "\"simulationShopPriceSortEnabled\":") != 0;
                     }
                     this.ResetNetCookDishLimitToDefault();
                     this.SyncLodOverrideAfterConfigLoad();
@@ -1727,6 +1805,796 @@ namespace HeartopiaMod
 
                 this.ApplyActiveKeybind(this.keyBindingActive, mouseKey);
                 return;
+            }
+        }
+
+        // --- Config snapshot logging ([Config] load / [Config] change) ---
+
+        private SortedDictionary<string, string> _configLogBaseline;
+
+        private static readonly HashSet<string> ConfigLogDeadKeybindScalars = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "autoFishScanTimeout",
+            "autoFishTeleportDelay",
+            "autoFishInstantCatchSendHz",
+            "autoFishReelMaxDuration",
+            "autoFishReelHoldDuration",
+            "autoFishReelPauseDuration",
+            "fishingRouteCustomOnly",
+            "netCookMiniGameOnly",
+        };
+
+        private static readonly HashSet<string> ConfigLogKeybindStringsWhenGroupOn = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "autoSellItemKey",
+            "autoEatCustomFoodName",
+            "musicPlayerSelectedTrack",
+            "netCookBatchCountInput",
+            "netCookSlotPrefs",
+            "combinedFarmPriorityOrder",
+            "sandModelTieCursor",
+        };
+
+        private static readonly FieldInfo[] ConfigLogKeybindFields = typeof(KeybindConfigData).GetFields(BindingFlags.Public | BindingFlags.Instance);
+        private static readonly FieldInfo[] ConfigLogRadarFields = typeof(RadarConfigData).GetFields(BindingFlags.Public | BindingFlags.Instance);
+        private static readonly FieldInfo[] ConfigLogBirdFields = typeof(BirdFarmConfigData).GetFields(BindingFlags.Public | BindingFlags.Instance);
+        private static readonly KeybindConfigData ConfigLogKeybindDefaults = new KeybindConfigData();
+        private static readonly RadarConfigData ConfigLogRadarDefaults = new RadarConfigData();
+
+        private void LogConfigStartupSnapshot()
+        {
+            try
+            {
+                UnifiedConfigData data = new UnifiedConfigData();
+                this.PopulateAllConfigSections(data);
+                SortedDictionary<string, string> map = this.BuildConfigSnapshotMap(data);
+                foreach (KeyValuePair<string, string> entry in map)
+                {
+                    ModLogger.Msg("[Config] load " + entry.Key + "=" + entry.Value);
+                }
+
+                this._configLogBaseline = map;
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Msg("[Config] load snapshot failed: " + ex.Message);
+            }
+        }
+
+        private void LogConfigChangesAfterSave(UnifiedConfigData data)
+        {
+            try
+            {
+                if (this._configLogBaseline == null)
+                {
+                    return;
+                }
+
+                SortedDictionary<string, string> newMap = this.BuildConfigSnapshotMap(data);
+                foreach (KeyValuePair<string, string> oldEntry in this._configLogBaseline)
+                {
+                    if (newMap.ContainsKey(oldEntry.Key))
+                    {
+                        continue;
+                    }
+
+                    string clearedValue = oldEntry.Value == "true" || oldEntry.Value == "false"
+                        ? "false"
+                        : string.Empty;
+                    ModLogger.Msg("[Config] change " + oldEntry.Key + "=" + clearedValue);
+                }
+
+                foreach (KeyValuePair<string, string> entry in newMap)
+                {
+                    if (this._configLogBaseline.TryGetValue(entry.Key, out string prior)
+                        && prior == entry.Value)
+                    {
+                        continue;
+                    }
+
+                    ModLogger.Msg("[Config] change " + entry.Key + "=" + entry.Value);
+                }
+
+                this._configLogBaseline = newMap;
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Msg("[Config] change log failed: " + ex.Message);
+            }
+        }
+
+        private SortedDictionary<string, string> BuildConfigSnapshotMap(UnifiedConfigData data)
+        {
+            SortedDictionary<string, string> map = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            if (data == null)
+            {
+                return map;
+            }
+
+            KeybindConfigData keybinds = data.Keybinds ?? new KeybindConfigData();
+            this.AppendKeybindConfigLogLines(map, keybinds);
+            this.AppendRadarConfigLogLines(map, data.Radar);
+            this.AppendBirdFarmConfigLogLines(map, data.BirdFarm);
+            this.AppendUiThemeConfigLogLines(map, data.UiTheme);
+            this.AppendLocationCategoryLogLines(map, data.LocationCategories);
+            return map;
+        }
+
+        private static string ConfigLogFormatFloat(float value)
+        {
+            return value.ToString("0.###", CultureInfo.InvariantCulture);
+        }
+
+        private static string ConfigLogFormatInt(int value)
+        {
+            return value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private static bool ConfigLogShouldSkipString(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return false;
+            }
+
+            if (value.IndexOf('\\') >= 0 || value.IndexOf("://", StringComparison.Ordinal) >= 0)
+            {
+                return true;
+            }
+
+            return value[0] == '/';
+        }
+
+        private static string ConfigLogKeybindGroupKey(string fieldName)
+        {
+            if (string.IsNullOrEmpty(fieldName))
+            {
+                return fieldName;
+            }
+
+            int upperCount = 0;
+            int secondUpperIndex = -1;
+            for (int i = 0; i < fieldName.Length; i++)
+            {
+                if (!char.IsUpper(fieldName[i]))
+                {
+                    continue;
+                }
+
+                upperCount++;
+                if (upperCount == 2)
+                {
+                    secondUpperIndex = i;
+                    break;
+                }
+            }
+
+            if (secondUpperIndex > 0)
+            {
+                return fieldName.Substring(0, secondUpperIndex);
+            }
+
+            if (fieldName.EndsWith("Enabled", StringComparison.Ordinal))
+            {
+                return fieldName.Substring(0, fieldName.Length - "Enabled".Length);
+            }
+
+            return fieldName;
+        }
+
+        private static bool ConfigLogTokenBoundaryPrefix(string fieldName, string groupKey)
+        {
+            if (string.IsNullOrEmpty(groupKey) || groupKey.Length < 4)
+            {
+                return false;
+            }
+
+            if (!fieldName.StartsWith(groupKey, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (fieldName.Length == groupKey.Length)
+            {
+                return true;
+            }
+
+            return char.IsUpper(fieldName[groupKey.Length]);
+        }
+
+        private static bool ConfigLogShouldSkipKeybindField(FieldInfo field)
+        {
+            string name = field.Name;
+            if (name.StartsWith("key", StringComparison.Ordinal) && field.FieldType == typeof(int))
+            {
+                return true;
+            }
+
+            if (name.EndsWith("Migrated", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (name == "netCookQualityLedger" || name == "customDisplayId")
+            {
+                return true;
+            }
+
+            if (name == "stealthBlockOwnedShortIds")
+            {
+                return true;
+            }
+
+            if (ConfigLogDeadKeybindScalars.Contains(name))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        private object ConfigLogGetKeybindFieldValue(KeybindConfigData data, FieldInfo field)
+        {
+            if (field.Name == "autoFishAutoBaitEnabled")
+            {
+                return AutoFishingFarm.GetAutoBaitEnabled();
+            }
+
+            if (field.Name == "netCookCookQuantity")
+            {
+                return this.netCookCookQuantity;
+            }
+
+            return field.GetValue(data);
+        }
+
+        private void AppendKeybindConfigLogLines(SortedDictionary<string, string> map, KeybindConfigData data)
+        {
+            Dictionary<string, List<FieldInfo>> fieldsByGroup = new Dictionary<string, List<FieldInfo>>(StringComparer.Ordinal);
+            List<FieldInfo> masterLogFields = new List<FieldInfo>();
+            List<FieldInfo> fpsWatchdogFields = new List<FieldInfo>();
+
+            foreach (FieldInfo field in ConfigLogKeybindFields)
+            {
+                if (ConfigLogShouldSkipKeybindField(field))
+                {
+                    continue;
+                }
+
+                string name = field.Name;
+                if (name.StartsWith("MasterLog", StringComparison.Ordinal) && field.FieldType == typeof(bool))
+                {
+                    masterLogFields.Add(field);
+                    continue;
+                }
+
+                if (name.StartsWith("fpsWatchdog", StringComparison.Ordinal))
+                {
+                    fpsWatchdogFields.Add(field);
+                    continue;
+                }
+
+                if (field.FieldType == typeof(List<ShopBuyPickEntry>))
+                {
+                    this.ConfigLogTryAddShopBuyPicks(map, (List<ShopBuyPickEntry>)field.GetValue(data));
+                    continue;
+                }
+
+                if (field.FieldType == typeof(List<string>) && name == "statusOverlayHidden")
+                {
+                    continue;
+                }
+
+                if (field.FieldType != typeof(bool)
+                    && field.FieldType != typeof(int)
+                    && field.FieldType != typeof(float)
+                    && field.FieldType != typeof(string)
+                    && field.FieldType != typeof(float[]))
+                {
+                    continue;
+                }
+
+                string groupKey = ConfigLogKeybindGroupKey(name);
+                if (!fieldsByGroup.TryGetValue(groupKey, out List<FieldInfo> list))
+                {
+                    list = new List<FieldInfo>();
+                    fieldsByGroup[groupKey] = list;
+                }
+
+                list.Add(field);
+            }
+
+            HashSet<string> enabledGroups = new HashSet<string>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, List<FieldInfo>> group in fieldsByGroup)
+            {
+                foreach (FieldInfo field in group.Value)
+                {
+                    if (field.FieldType != typeof(bool))
+                    {
+                        continue;
+                    }
+
+                    object raw = this.ConfigLogGetKeybindFieldValue(data, field);
+                    if (raw is bool b && b)
+                    {
+                        enabledGroups.Add(group.Key);
+                        break;
+                    }
+                }
+            }
+
+            if (AutoFishingFarm.GetAutoBaitEnabled())
+            {
+                enabledGroups.Add(ConfigLogKeybindGroupKey("autoFishAutoBaitEnabled"));
+            }
+
+            HashSet<string> loggedFields = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string groupKey in enabledGroups)
+            {
+                if (!fieldsByGroup.TryGetValue(groupKey, out List<FieldInfo> groupFields))
+                {
+                    continue;
+                }
+
+                foreach (FieldInfo field in groupFields)
+                {
+                    this.ConfigLogTryAddKeybindField(map, data, field, groupKey, groupOn: true, loggedFields);
+                }
+
+                foreach (KeyValuePair<string, List<FieldInfo>> other in fieldsByGroup)
+                {
+                    if (other.Key == groupKey)
+                    {
+                        continue;
+                    }
+
+                    foreach (FieldInfo field in other.Value)
+                    {
+                        if (loggedFields.Contains(field.Name))
+                        {
+                            continue;
+                        }
+
+                        if (!ConfigLogTokenBoundaryPrefix(field.Name, groupKey))
+                        {
+                            continue;
+                        }
+
+                        this.ConfigLogTryAddKeybindField(map, data, field, ConfigLogKeybindGroupKey(field.Name), groupOn: true, loggedFields);
+                    }
+                }
+            }
+
+            foreach (KeyValuePair<string, List<FieldInfo>> group in fieldsByGroup)
+            {
+                if (enabledGroups.Contains(group.Key))
+                {
+                    continue;
+                }
+
+                bool anyBool = false;
+                foreach (FieldInfo field in group.Value)
+                {
+                    if (field.FieldType == typeof(bool))
+                    {
+                        anyBool = true;
+                        break;
+                    }
+                }
+
+                if (anyBool)
+                {
+                    continue;
+                }
+
+                foreach (FieldInfo field in group.Value)
+                {
+                    if (loggedFields.Contains(field.Name))
+                    {
+                        continue;
+                    }
+
+                    object live = this.ConfigLogGetKeybindFieldValue(data, field);
+                    object def = field.GetValue(ConfigLogKeybindDefaults);
+                    if (ConfigLogValuesEqual(live, def))
+                    {
+                        continue;
+                    }
+
+                    this.ConfigLogTryAddKeybindField(map, data, field, group.Key, groupOn: true, loggedFields);
+                }
+            }
+
+            foreach (FieldInfo field in masterLogFields)
+            {
+                object raw = field.GetValue(data);
+                if (raw is bool b && b)
+                {
+                    map["keybinds." + field.Name] = "true";
+                }
+            }
+
+            foreach (FieldInfo field in fpsWatchdogFields)
+            {
+                this.ConfigLogTryAddKeybindField(map, data, field, "fpsWatchdog", groupOn: true, loggedFields);
+            }
+
+            bool statusOverlayOn = false;
+            foreach (FieldInfo field in ConfigLogKeybindFields)
+            {
+                if (field.Name == "showStatusOverlay" && field.FieldType == typeof(bool))
+                {
+                    statusOverlayOn = (bool)field.GetValue(data);
+                    break;
+                }
+            }
+
+            if (statusOverlayOn)
+            {
+                foreach (FieldInfo field in ConfigLogKeybindFields)
+                {
+                    if (field.Name != "statusOverlayHidden")
+                    {
+                        continue;
+                    }
+
+                    List<string> hidden = field.GetValue(data) as List<string>;
+                    if (hidden == null)
+                    {
+                        break;
+                    }
+
+                    for (int i = 0; i < hidden.Count; i++)
+                    {
+                        string label = hidden[i];
+                        if (string.IsNullOrEmpty(label) || ConfigLogShouldSkipString(label))
+                        {
+                            continue;
+                        }
+
+                        map["statusOverlay.hidden." + label] = "true";
+                    }
+
+                    break;
+                }
+            }
+        }
+
+        private void ConfigLogTryAddShopBuyPicks(SortedDictionary<string, string> map, List<ShopBuyPickEntry> picks)
+        {
+            if (picks == null || picks.Count == 0)
+            {
+                return;
+            }
+
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < picks.Count; i++)
+            {
+                ShopBuyPickEntry pick = picks[i];
+                if (pick == null || pick.Count <= 0)
+                {
+                    continue;
+                }
+
+                if (sb.Length > 0)
+                {
+                    sb.Append(',');
+                }
+
+                sb.Append(ConfigLogFormatInt(pick.StoreId));
+                sb.Append(':');
+                sb.Append(ConfigLogFormatInt(pick.SlotId));
+                sb.Append(':');
+                sb.Append(ConfigLogFormatInt(pick.ItemId));
+                sb.Append(':');
+                sb.Append(ConfigLogFormatInt(pick.Count));
+            }
+
+            if (sb.Length == 0)
+            {
+                return;
+            }
+
+            map["keybinds.shopBuyPicks"] = sb.ToString();
+        }
+
+        private void ConfigLogTryAddKeybindField(
+            SortedDictionary<string, string> map,
+            KeybindConfigData data,
+            FieldInfo field,
+            string section,
+            bool groupOn,
+            HashSet<string> loggedFields)
+        {
+            string name = field.Name;
+            if (loggedFields.Contains(name))
+            {
+                return;
+            }
+
+            Type type = field.FieldType;
+            object value = this.ConfigLogGetKeybindFieldValue(data, field);
+
+            if (type == typeof(bool))
+            {
+                bool b = value is bool && (bool)value;
+                if (!groupOn || !b)
+                {
+                    if (name.StartsWith("fpsWatchdog", StringComparison.Ordinal))
+                    {
+                        map[section + "." + name] = b ? "true" : "false";
+                        loggedFields.Add(name);
+                    }
+
+                    return;
+                }
+
+                map[section + "." + name] = "true";
+                loggedFields.Add(name);
+                return;
+            }
+
+            if (type == typeof(string))
+            {
+                if (!groupOn)
+                {
+                    return;
+                }
+
+                if (!ConfigLogKeybindStringsWhenGroupOn.Contains(name) && name != "petFeedFoodByPet")
+                {
+                    return;
+                }
+
+                string s = value as string ?? string.Empty;
+                if (ConfigLogShouldSkipString(s))
+                {
+                    return;
+                }
+
+                if (string.IsNullOrEmpty(s))
+                {
+                    return;
+                }
+
+                map[section + "." + name] = s;
+                loggedFields.Add(name);
+                return;
+            }
+
+            if (type == typeof(int))
+            {
+                int i = value is int ? (int)value : 0;
+                map[section + "." + name] = ConfigLogFormatInt(i);
+                loggedFields.Add(name);
+                return;
+            }
+
+            if (type == typeof(float))
+            {
+                float f = value is float ? (float)value : 0f;
+                map[section + "." + name] = ConfigLogFormatFloat(f);
+                loggedFields.Add(name);
+                return;
+            }
+
+            if (type == typeof(float[]))
+            {
+                float[] arr = value as float[];
+                if (arr == null || arr.Length == 0)
+                {
+                    return;
+                }
+
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < arr.Length; i++)
+                {
+                    if (i > 0)
+                    {
+                        sb.Append(',');
+                    }
+
+                    sb.Append(ConfigLogFormatFloat(arr[i]));
+                }
+
+                map[section + "." + name] = sb.ToString();
+                loggedFields.Add(name);
+            }
+        }
+
+        private static bool ConfigLogValuesEqual(object live, object def)
+        {
+            if (live == null && def == null)
+            {
+                return true;
+            }
+
+            if (live is float lf && def is float df)
+            {
+                return Math.Abs(lf - df) < 0.0001f;
+            }
+
+            return Equals(live, def);
+        }
+
+        private void AppendRadarConfigLogLines(SortedDictionary<string, string> map, RadarConfigData data)
+        {
+            if (data == null)
+            {
+                data = new RadarConfigData();
+            }
+
+            bool anyBool = false;
+            bool anyScalarDiff = false;
+            foreach (FieldInfo field in ConfigLogRadarFields)
+            {
+                if (field.FieldType == typeof(bool))
+                {
+                    if ((bool)field.GetValue(data))
+                    {
+                        anyBool = true;
+                        break;
+                    }
+
+                    continue;
+                }
+
+                if (field.FieldType == typeof(List<int>))
+                {
+                    continue;
+                }
+
+                object live = field.GetValue(data);
+                object def = field.GetValue(ConfigLogRadarDefaults);
+                if (!ConfigLogValuesEqual(live, def))
+                {
+                    anyScalarDiff = true;
+                    break;
+                }
+            }
+
+            if (!anyBool && !anyScalarDiff)
+            {
+                return;
+            }
+
+            foreach (FieldInfo field in ConfigLogRadarFields)
+            {
+                string name = field.Name;
+                if (field.FieldType == typeof(bool))
+                {
+                    if ((bool)field.GetValue(data))
+                    {
+                        map["radar." + name] = "true";
+                    }
+
+                    continue;
+                }
+
+                if (field.FieldType == typeof(List<int>))
+                {
+                    if (name == "eventGatherRadarEnabledIds")
+                    {
+                        List<int> ids = field.GetValue(data) as List<int>;
+                        if (ids != null && ids.Count > 0)
+                        {
+                            map["radar." + name] = ConfigLogJoinInts(ids);
+                        }
+                    }
+                    else if (name == "insectSpeciesFilter" || name == "birdSpeciesFilter")
+                    {
+                        List<int> ids = field.GetValue(data) as List<int>;
+                        map["radar." + name] = ids == null || ids.Count == 0 ? "all" : ConfigLogJoinInts(ids);
+                    }
+
+                    continue;
+                }
+
+                if (field.FieldType == typeof(int))
+                {
+                    map["radar." + name] = ConfigLogFormatInt((int)field.GetValue(data));
+                }
+                else if (field.FieldType == typeof(float))
+                {
+                    map["radar." + name] = ConfigLogFormatFloat((float)field.GetValue(data));
+                }
+            }
+        }
+
+        private static string ConfigLogJoinInts(List<int> ids)
+        {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < ids.Count; i++)
+            {
+                if (i > 0)
+                {
+                    sb.Append(',');
+                }
+
+                sb.Append(ConfigLogFormatInt(ids[i]));
+            }
+
+            return sb.ToString();
+        }
+
+        private void AppendBirdFarmConfigLogLines(SortedDictionary<string, string> map, BirdFarmConfigData data)
+        {
+            if (data == null)
+            {
+                data = new BirdFarmConfigData();
+            }
+
+            bool anyBool = false;
+            foreach (FieldInfo field in ConfigLogBirdFields)
+            {
+                if (field.FieldType == typeof(bool) && (bool)field.GetValue(data))
+                {
+                    anyBool = true;
+                    break;
+                }
+            }
+
+            if (!anyBool)
+            {
+                return;
+            }
+
+            foreach (FieldInfo field in ConfigLogBirdFields)
+            {
+                string name = field.Name;
+                if (field.FieldType == typeof(bool))
+                {
+                    if ((bool)field.GetValue(data))
+                    {
+                        map["birdFarm." + name] = "true";
+                    }
+                }
+                else if (field.FieldType == typeof(int))
+                {
+                    map["birdFarm." + name] = ConfigLogFormatInt((int)field.GetValue(data));
+                }
+                else if (field.FieldType == typeof(float))
+                {
+                    map["birdFarm." + name] = ConfigLogFormatFloat((float)field.GetValue(data));
+                }
+            }
+        }
+
+        private void AppendUiThemeConfigLogLines(SortedDictionary<string, string> map, UiThemeConfigData data)
+        {
+            if (data == null || !data.uiLegacyTextRenderer)
+            {
+                return;
+            }
+
+            map["uiTheme.uiLegacyTextRenderer"] = "true";
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex ConfigLogLocationIdPattern =
+            new System.Text.RegularExpressions.Regex("^[A-Za-z0-9_-]+$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        private void AppendLocationCategoryLogLines(SortedDictionary<string, string> map, List<LocationCategoryEntry> categories)
+        {
+            if (categories == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < categories.Count; i++)
+            {
+                LocationCategoryEntry entry = categories[i];
+                if (entry == null || !entry.enabledOnRoute)
+                {
+                    continue;
+                }
+
+                string id = entry.id ?? string.Empty;
+                if (!ConfigLogLocationIdPattern.IsMatch(id))
+                {
+                    id = "category#" + i.ToString(CultureInfo.InvariantCulture);
+                }
+
+                map["locations." + id] = "true";
             }
         }
 

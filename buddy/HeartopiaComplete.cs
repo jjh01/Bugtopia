@@ -526,7 +526,7 @@ namespace HeartopiaMod
         // Set by the bridge plugin. One null test per dispatched event when the plugin is not loaded.
         internal static Action<string, uint, int> GameEventObserved;
 
-        public void OnInitializeMelon()
+        public void OnInitialize()
         {
             // Breadcrumb trail: pinpoints the running operation when a crash leaves no dump/log.
             Breadcrumbs.Init();
@@ -549,6 +549,7 @@ namespace HeartopiaMod
             this.LoadUiTheme();
             this.LoadRadarSettings();
             this.LoadBirdFarmSettings();
+            this.LogConfigStartupSnapshot();
             this.EnsureSpawnRadiusDetourWorldReadyRegistered();
             // Startup menu hint (StartupMenuHintFeature.cs) — after LoadKeybinds so the toast names
             // the player's own key. Queued here, at mod start: the toast stack already renders this
@@ -647,12 +648,6 @@ namespace HeartopiaMod
             // ou.end, so the mod's self-cost measurement spans the whole of OnUpdate. Begin also
             // grades the PREVIOUS frame's delta and is what emits the hitch / drop log lines.
             this.BeginFpsWatchdogFrame();
-            // One-shot (MelonSceneHookCleanup.cs): remove the two permanent inline hooks MelonLoader
-            // writes into GameAssembly.dll's .text for its scene callbacks. Runs here because under
-            // MelonLoader this very callback is driven by SM_Component, so reaching this line proves
-            // the pump the scene hook was needed to create already exists. Hard no-op under BepInEx
-            // (and one bool test per frame afterwards).
-            this.TryCleanupMelonSceneHooks();
             // Managed coroutine scheduler (ModCoroutines.cs). Stepped here so `yield return null`
             // resumes after Update, as under Unity. Replaces the il2cpp-injected enumerator bridge —
             // the last thing that pulled ClassInjector (and its 5 GameAssembly .text detours) in.
@@ -671,6 +666,7 @@ namespace HeartopiaMod
             // Direct game-icon loads (docs/ITEM_ICON_PIPELINE.md): drain completed sprite loads,
             // time out stuck ones. No-op (two dictionary count checks) while idle.
             this.ProcessGameIconLoads();
+            this.AdvanceWorldSettleCarry(Time.unscaledTime);
             // NOTE: the mod installs NO IL2CPP-.text Harmony patches anymore. Surfaces #2 (NetCook)
             // and #3 (Physics) were deleted; #4 (Transform.position/rotation setters) was migrated —
             // noclip/teleport drive the game's own PlayerMoveComponent and mouse-look drives the
@@ -1098,7 +1094,6 @@ namespace HeartopiaMod
                     this.noclipEnabled = false;
                     this.UpdateMouseLookState();
                     this.ClearNoclipVehicleOverride();
-                    this.noclipBoostMultiplier = 2f;
                     this.SetGameSpeed(1f);
                     this.fpsBypassEnabled = false;
                     this.ApplyFpsBypass(false);
@@ -1813,10 +1808,15 @@ namespace HeartopiaMod
         // not a process-lifetime singleton. Per AGENTS.md §12: do not cache its MonoObject* across
         // frames (raw IntPtr → UAF; AuraMonoObjectCache pin → stale detached state AV). Re-resolve
         // from Character._states on every call; the pointer is only valid in the caller's sync scope.
-        private bool TryResolveAuraMonoGamePhotoModeObject(out IntPtr photoModeObj, out string status)
+        private bool TryResolveAuraMonoGamePhotoModeObject(List<uint> pins, out IntPtr photoModeObj, out string status)
         {
             photoModeObj = IntPtr.Zero;
             status = "not attempted";
+            if (pins == null)
+            {
+                status = "GamePhotoMode pin list missing";
+                return false;
+            }
 
             float now = Time.unscaledTime;
             if (now < this.nextBirdFarmPhotoModeMissingBackoffAt)
@@ -1862,26 +1862,45 @@ namespace HeartopiaMod
             if (this.TryGetMonoObjectMember(characterObj, "_states", out IntPtr statesObj) && statesObj != IntPtr.Zero)
             {
                 List<IntPtr> states = this.birdFarmAuraStateBuffer;
+                List<uint> statePins = new List<uint>();
                 states.Clear();
-                if (this.TryEnumerateAuraMonoCollectionItems(statesObj, states))
+                try
                 {
-                    for (int i = 0; i < states.Count; i++)
+                    if (this.TryEnumerateAuraMonoCollectionItems(statesObj, states, statePins))
                     {
-                        IntPtr stateObj = states[i];
-                        if (stateObj == IntPtr.Zero)
+                        for (int i = 0; i < states.Count; i++)
                         {
-                            continue;
-                        }
+                            IntPtr stateObj = states[i];
+                            if (stateObj == IntPtr.Zero)
+                            {
+                                continue;
+                            }
 
-                        string className = this.GetAuraMonoClassDisplayName(auraMonoObjectGetClass(stateObj));
-                        if (className.EndsWith(".GamePhotoMode", StringComparison.Ordinal) || string.Equals(className, "GamePhotoMode", StringComparison.Ordinal))
-                        {
-                            photoModeObj = stateObj;
-                            status = "Character._states";
-                            this.nextBirdFarmPhotoModeMissingBackoffAt = -999f;
-                            return true;
+                            string className = this.GetAuraMonoClassDisplayName(auraMonoObjectGetClass(stateObj));
+                            if (className.EndsWith(".GamePhotoMode", StringComparison.Ordinal) || string.Equals(className, "GamePhotoMode", StringComparison.Ordinal))
+                            {
+                                uint statePin = i < statePins.Count ? statePins[i] : 0U;
+                                if (statePin == 0U)
+                                {
+                                    photoModeObj = IntPtr.Zero;
+                                    status = "GamePhotoMode pin failed";
+                                    return false;
+                                }
+
+                                pins.Add(statePin);
+                                statePins[i] = 0U;
+                                photoModeObj = stateObj;
+                                status = "Character._states";
+                                this.nextBirdFarmPhotoModeMissingBackoffAt = -999f;
+                                return true;
+                            }
                         }
                     }
+                }
+                finally
+                {
+                    FreeAuraMonoPins(statePins);
+                    states.Clear();
                 }
             }
 
@@ -2037,14 +2056,10 @@ namespace HeartopiaMod
         // Warehouse Anywhere — off-home warehouse tab (AuraMono SetInteractable + Unity UI).
         // ─────────────────────────────────────────────────────────────────
         private bool warehouseMonoTabGiveUp;
-        private float warehouseMonoTabNextAttemptAt = -999f;
-        private bool warehouseMonoTabUnlockCommitted;
         private bool warehouseMonoTabUnlockedLogged;
         private bool warehouseMonoMoveButtonLogged;
         private bool warehouseMonoTabIconLogged;
         private IntPtr warehouseAuraBagPanelTypeObj;
-        private int warehouseBagOpenBypassCacheFrame = -1;
-        private bool warehouseBagOpenBypassCacheValue;
 
         private const int BagPanelLifeCycleOpening = 1;
         private const int BagPanelLifeCycleOpened = 2;
@@ -3095,6 +3110,8 @@ namespace HeartopiaMod
             this.trackedPetPoopMarkers.Clear();
             this.trackedWildGiftAnimalMarkers.Clear();
             this.trackedRepairKitMarkers.Clear();
+            this.trackedRolyPolyMarkers.Clear();
+            this.trackedSantaTrailMarkers.Clear();
             this.ClearHideAndSeekMorphMarkers();
             this.ClearInsectRadarMarkers();
             this.ClearBirdRadarMarkers();
@@ -3412,7 +3429,6 @@ namespace HeartopiaMod
 
             // Pause resource farm teleports while repairing to avoid overlapping actions
             this.resourceRepairPauseUntil = Time.time + this.resourceAutoRepairPauseSeconds;
-            InsectNetFarm.NotifyRepairTriggered();
         }
 
         void StartAutoEat(bool forceSingleUse = false)
@@ -3429,7 +3445,6 @@ namespace HeartopiaMod
             autoEatAttempts = 0;
             autoEatForceSingleUse = forceSingleUse;
             autoEatStepTimer = Time.unscaledTime;
-            InsectNetFarm.NotifyAutoEatTriggered();
         }
 
 
@@ -3729,12 +3744,6 @@ namespace HeartopiaMod
 
 
 
-#if BEPINEX
-#endif
-
-#if BEPINEX
-
-#endif
 
 
 
@@ -3750,13 +3759,6 @@ namespace HeartopiaMod
 
 
 
-#if BEPINEX
-
-
-
-
-
-#endif
 
 
 
@@ -4528,6 +4530,7 @@ namespace HeartopiaMod
         private const float NetCookMaxScanRadiusMeters = 30f;
         private const float NetCookCaptureCooldownSeconds = 3f;
         private const float NetCookStatusDiagLogIntervalSeconds = 2f;
+        private const int NetCookStatusDiagProbesPerFrame = 2;
         private const float NetCookStatusCacheStaleSeconds = 2.5f;
         private const float NetCookRemoteActiveCookGuardSeconds = 45f;
         private const float NetCookBroadRefreshCooldownSeconds = 15f;
@@ -4549,15 +4552,6 @@ namespace HeartopiaMod
         // A Capture Stoves click made while the runtime gate was shut, waiting for it to open.
         private bool netCookCapturePending = false;
         private float netCookCapturePendingSince = 0f;
-        // Raised from 32: dense town kitchens hold far more stoves and the per-tick action cap
-        // (NetCookMaxActionsPerTick) already bounds the frame cost, so a larger capture set only
-        // lengthens the round-robin, it doesn't spike a frame.
-        private const int NetCookMaxCaptureTargets = 128;
-        // Scan-phase headroom: public kitchens exceed 128 burners, and capping DURING enumeration
-        // keeps whichever stoves the ECS list happens to yield first — the player's own stoves can
-        // fall off the set ("assist skips one of my dishes"). Collect up to this many, sort by
-        // distance, then trim to NetCookMaxCaptureTargets so the closest stoves always win.
-        private const int NetCookMaxCaptureScanTargets = 512;
         private const bool NetCookUnsafeBroadAuraMonoExpansionEnabled = true;
         private const bool NetCookUseMagicSpice = false;
         private const int NetCookBackpackStorageType = 1;
@@ -4582,6 +4576,11 @@ namespace HeartopiaMod
         // preparing or starting a dish. Mass cook may run at the same time; the two loops arbitrate by
         // stove ownership (HeartopiaComplete.NetCook.cs — ProcessNetCookLoop).
         private bool netCookAutoAssist = false;
+        // Friends-only assist: while on (default), auto assist acts only on stoves whose cook the
+        // UpdateCookingStatusEvent identified as the local player or a friend (data.OwnerNetId @60,
+        // stamped by OnUpdateCookingStatusEvent). The stove/plot owner is never consulted. A failed
+        // friend-binding resolve skips every target; an unknown cook (no event yet) skips too.
+        private bool netCookAssistFriendsOnly = true;
         // Permanent Stove Memory: keep the captured stove set and reuse it on every mass-cook start
         // without re-scanning, bypassing the distance/position culls so remote re-cooks use ALL
         // remembered stoves (not just the last one). The registry (netCookRegisteredTargets) is the
@@ -4606,6 +4605,7 @@ namespace HeartopiaMod
         private int netCookStatusDiagCookingStatusEvents = 0;
         private bool netCookStatusDiagSessionAnnounced = false;
         private float nextNetCookDiagHeartbeatAt = 0f;
+        private int netCookStatusDiagProbeCursor = 0;
         private bool netCookMoveIngredients = false;
         private bool netCookUseAllIngredients = false;
         // Use Universal Ingredient: top up the material slots the game's AutoFill could not fill from
@@ -4670,7 +4670,8 @@ namespace HeartopiaMod
         // captured cooker's type by CookingSystem.GetRecentRecipes.
         private readonly List<int> netCookRecentRecipeIds = new List<int>(16);
         // recipeId -> position in the list above, so the dropdown sort does not run IndexOf
-        // per comparison on a list it rebuilds every frame.
+        // per comparison. The sorted visible list is cached until search, cooker, recipe-cache
+        // identity, or this rank table changes — not rebuilt every tick the dropdown is open.
         private readonly Dictionary<int, int> netCookRecentRecipeRank = new Dictionary<int, int>(16);
         // Off keeps the shipped behaviour: the game's AutoFill decides what goes in each slot.
         private bool netCookSlotManualMode = false;
@@ -4773,6 +4774,14 @@ namespace HeartopiaMod
         // there is no separate global star filter.
         private int autoSellSelectedStaticId = 0;
         private int autoSellSelectedStar = 0;
+        // Category mass-sell. Any flag turns category mode on; the single-target identity is
+        // cleared when the first flag turns on and is not restored when the last one turns off.
+        // StarRate 0 never matches. Star ≤ N keeps stars 1..N.
+        private bool autoSellSelectInsects = false;
+        private bool autoSellSelectFish = false;
+        private bool autoSellSelectBirds = false;
+        private bool autoSellSelectFood = false;
+        private int autoSellStarMax = 5;
         private bool autoSellFestivalTokensEnabled = false;
         private readonly Dictionary<uint, int> autoSellCollectedStaticIdsByNetId = new Dictionary<uint, int>();
         private Dictionary<uint, string> autoSellLastSellDetailsByNetId = new Dictionary<uint, string>();
@@ -4780,7 +4789,9 @@ namespace HeartopiaMod
         private static string autoSellAuraMonoSearchClass;
         private static string autoSellAuraMonoSearchNamespace;
         private static IntPtr autoSellAuraMonoSearchResult;
-        private float autoSellInterval = 5f;
+        private const float AutoSellIntervalMinSeconds = 30f;
+        private const float AutoSellIntervalMaxSeconds = 120f;
+        private float autoSellInterval = AutoSellIntervalMinSeconds;
         private int autoSellScanSource = 0; // 0 = Bag, 1 = Warehouse, 2 = Both
         private readonly string[] autoSellScanSourceLabels = new string[] { "Bag", "Warehouse", "Both" };
         private float nextAutoSellAt = 0f;
@@ -4832,7 +4843,6 @@ namespace HeartopiaMod
         // Noclip/Flying Variables
         private bool noclipEnabled = false;
         private float noclipSpeed = 10f;
-        private float noclipBoostMultiplier = 2f;
         // Persisted slider backups for cross-instance load
         private float saved_autoFishScanTimeout = -1f;
         private float saved_autoFishTeleportDelay = -1f;
@@ -5136,6 +5146,7 @@ namespace HeartopiaMod
         private float autoFarmTimer = 0f;
 
         private bool autoFarmAutoStopEnabled = false;
+        private bool stopForagingOnPrivateTownEnd = true;
         private int autoFarmAutoStopHours = 0;
         private int autoFarmAutoStopMinutes = 0;
         private int autoFarmAutoStopSeconds = 0;
@@ -5289,7 +5300,7 @@ namespace HeartopiaMod
 
 
 
-        public void OnDeinitializeMelon()
+        public void OnDeinitialize()
         {
             // Final word on the injection gates before the process goes away (InjectionGateCanary.cs).
             InjectionGateCanary.SampleOnShutdown();

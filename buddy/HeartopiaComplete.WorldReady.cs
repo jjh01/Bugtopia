@@ -128,8 +128,7 @@ namespace HeartopiaMod
         private float worldSettlePlayerSeenAt = 0f;
         private float worldSettleCarrySeconds;
         private float worldSettleCarryIdleAt = -1f;
-        private bool worldSettleCarryNoted;
-        private bool worldSettleCarryLive;
+        private int worldSettleCarryStepFrame = -1;
         private bool worldSettleCarryDone;
 
         // ---- Level-FSM view, fed by ProcessGameWorldProbeOnUpdate. worldProbeValid latches true on
@@ -358,30 +357,34 @@ namespace HeartopiaMod
             // gate above (HeartopiaComplete.GameWorldProbe.cs). Self-gated on its Logging toggle and
             // feeds nothing — remove this call, and the gate behaves exactly as before.
             this.ProcessGameWorldProbeOnUpdate(now);
-            this.UpdateWorldSettleCarry(now);
         }
 
-        private void UpdateWorldSettleCarry(float now)
+        private void AdvanceWorldSettleCarry(float now)
         {
+            int frame = Time.frameCount;
+            if (frame == this.worldSettleCarryStepFrame)
+            {
+                return;
+            }
+
+            this.worldSettleCarryStepFrame = frame;
+
             if (this.worldSettleCarryDone)
             {
                 return;
             }
 
-            if (!this.worldSettleCarryNoted)
+            bool hold;
+            try
             {
-                this.worldSettleCarryNoted = true;
-                try
-                {
-                    this.worldSettleCarryLive = !SettleRowsHold();
-                }
-                catch
-                {
-                    this.worldSettleCarryLive = false;
-                }
+                hold = SettleRowsHold();
+            }
+            catch
+            {
+                hold = true;
             }
 
-            if (!this.worldSettleCarryLive)
+            if (hold)
             {
                 this.worldSettleCarryDone = true;
                 return;
@@ -446,12 +449,22 @@ namespace HeartopiaMod
             // tables, over the baked fallbacks (HeartopiaComplete.MapSpots.cs).
             this.RegisterWorldReadyCallback("SpeciesTables", this.SyncSpeciesTablesOnWorldReady);
             this.RegisterWorldReadyCallback(EventGatherWorldReadyName, this.OnEventGatherWorldReady);
+            // Snow Pile radar row: WeatherManager.IsSnow (ground cover), not nearby snow-base entities.
+            this.RegisterWorldReadyCallback("SnowCoverLying", this.TryResolveSnowCoverOnWorldReady);
 
             // Diagnostic only: reports whether the two ClassInjector hooks that look like dead code
             // really are (InjectionGateCanary.cs). Counts only ever grow, so one sample per world
             // load covers a session. It reflects and allocates a little on each sample, which is
             // fine HERE and only here — do not move this call onto a per-frame path.
             this.RegisterWorldReadyCallback(InjectionGateCanary.WorldReadyCallbackName, InjectionGateCanary.SampleOnWorldReady);
+            // Records the private-town expiry hook once. Later epochs return true without appending.
+            this.RegisterWorldReadyCallback("SelfRoomRemovedStop", this.TryRegisterSelfRoomRemovedStopOnWorldReady);
+            // Resort construction auto-confirm: EventCenter hooks + catch-up of jobs already waiting.
+            this.RegisterWorldReadyCallback(ResortAutoConfirmWorldReadyName, this.TryResortAutoConfirmOnWorldReady);
+            // Resort object auto-repair: EventCenter hooks + catch-up of damaged hotel pieces.
+            this.RegisterWorldReadyCallback(ResortAutoRepairWorldReadyName, this.TryResortAutoRepairOnWorldReady);
+            // Resort shop catalog: NativeDetour on CompareShopItems for the Extra-tab price sort.
+            this.RegisterWorldReadyCallback(SimulationShopPriceSortWorldReadyName, this.TryInstallSimulationShopPriceSortOnWorldReady);
             // The hook-state report is emitted by the canary itself, alongside every reading it
             // logs — no separate callback, so the two can never drift apart in the log.
         }
@@ -557,19 +570,19 @@ namespace HeartopiaMod
         // Cheap: one position read per frame only while the gate is open and not settled yet.
         private void UpdateWorldSettleTracking(float now)
         {
-            if (this.worldReadySignalAt <= 0f || this.worldSettlePlayerSeenAt > 0f)
+            if (this.worldReadySignalAt > 0f && this.worldSettlePlayerSeenAt <= 0f)
             {
-                return;
+                try
+                {
+                    if (this.TryGetLocalPlayerPosition(out Vector3 playerPos) && playerPos != Vector3.zero)
+                    {
+                        this.worldSettlePlayerSeenAt = now;
+                    }
+                }
+                catch { }
             }
 
-            try
-            {
-                if (this.TryGetLocalPlayerPosition(out Vector3 playerPos) && playerPos != Vector3.zero)
-                {
-                    this.worldSettlePlayerSeenAt = now;
-                }
-            }
-            catch { }
+            this.AdvanceWorldSettleCarry(now);
         }
 
         // Single place that tears the gate down, whichever source noticed. Fires the
@@ -672,6 +685,7 @@ namespace HeartopiaMod
         {
             if (this.worldReadyCallbacks.Count == 0)
             {
+                this.AdvanceWorldSettleCarry(now);
                 return;
             }
 
@@ -722,6 +736,8 @@ namespace HeartopiaMod
                     entry.LastEpochDone = epoch;
                 }
             }
+
+            this.AdvanceWorldSettleCarry(now);
         }
     }
 }

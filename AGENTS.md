@@ -10,7 +10,7 @@ Guide for AI agents and developers working on this mod. Read this file first, th
 |------|--------|
 | Product | Automation / utility mod for **Heartopia** (Unity, hybrid **IL2CPP + embedded Mono**) |
 | Output | Single assembly **`bugtopia.dll`** |
-| Loaders | **MelonLoader** or **BepInEx IL2CPP** — one per build, never both in-game |
+| Loader | **BepInEx IL2CPP** (default `Loader=BepInEx`; `BepInExAndroid` for the android cross-build) |
 | Core code | `partial class HeartopiaComplete` split **by domain** across ~39 `buddy/HeartopiaComplete*.cs` files (`HeartopiaComplete.cs` is now ~6k lines of lifecycle glue) |
 | Game access | Reflection, Mono `NativeDetour`, EventCenter hooks, `WebRequestUtility.SendCommand`, IL2CPP native API, **AuraMono** (`mono_runtime_invoke`) |
 | Hard rule | **No RVA / offset patching** — resolve types and methods at runtime |
@@ -58,7 +58,7 @@ Bugtopia/
 │   ├── AuraFarm.cs           ← partial: aura gather/chop/mine feature
 │   ├── *Feature.cs           ← partials: bubble, pets, homeland, daily claims, …
 │   ├── *Farm.cs              ← static controllers: fishing, insect, bird
-│   ├── MelonLoaderPlugin.cs / BepInExPlugin.cs
+│   ├── BepInExPlugin.cs
 │   ├── build-all.bat
 │   └── Directory.Build.props.example  → copy to Directory.Build.props (gitignored)
 ├── launcher/                 ← the launcher: a separate product, see docs/LAUNCHER.md
@@ -68,8 +68,10 @@ Bugtopia/
 │   ├── BugtopiaLaunch/       ← storage tree, injection, profiles, downloads
 │   ├── BugtopiaLauncher/     ← the app (NativeAOT, native Win32 window in Win32/)
 │   └── Directory.Build.props ← per-flavour bin\ and obj\
-├── ci/                       ← build scripts used by the workflow
+├── ci/                       ← local build and GitHub release scripts
 │   ├── publish-launcher.ps1  ← publishes both launchers into release/
+│   ├── build-github-release.ps1 ← stages the GitHub release kit from the loader worktree
+│   ├── publish-github-release.ps1 ← uploads that kit to a GitHub release
 │   └── resolve-build-version.ps1  ← the version stamp, shared by mod and launcher
 ├── ilspy-dumps/              ← offline Mono decompile (gitignored, ~20k .cs)
 └── gameassembly-dumps/       ← offline IL2CPP decompile (gitignored)
@@ -102,21 +104,19 @@ cd buddy
 build-all.bat
 ```
 
-Default build is unified (one DLL for both loaders); single-loader builds are opt-in:
+Default build is BepInEx:
 
 ```
-buddy/bin/Universal/Release/bugtopia.dll                     # default: both loaders (needs both installed)
+buddy/bin/BepInEx/Release/bugtopia.dll
 ```
 
 ```powershell
-dotnet build buddy.csproj -c Release                          # unified (needs both loaders)
-dotnet build buddy.csproj -c Release -p:Loader=BepInEx        # BepInEx only    -> bin/BepInEx/Release/
-dotnet build buddy.csproj -c Release -p:Loader=MelonLoader    # MelonLoader only -> bin/MelonLoader/Release/
+dotnet build buddy.csproj -c Release                          # default Loader=BepInEx -> bin/BepInEx/Release/
 ```
 
 One-off path override: add `-p:HeartopiaDir="C:\Games\Heartopia"`. Shipping build (hides loader console): `-c ReleaseShip`.
 
-That build also compiles every `plugins\*\*.csproj`, and every `internal-plugins\*\*.csproj` when that folder exists, against the dll it just produced, then copies each dll into `%LocalLow%\Bugtopia\Plugins`. It does not write `.enabled`. A missing `internal-plugins` folder is skipped. `-p:BuildPlugins=false` skips both. The release workflow builds the tracked plugins once, against the published BepInEx dll, and attaches them to the release. `internal-plugins` is not in the repository, so that workflow does not build it.
+That build also compiles every `plugins\*\*.csproj`, and every `internal-plugins\*\*.csproj` when that folder exists, against the dll it just produced, then copies each dll into `%LocalLow%\Bugtopia\Plugins`. It does not write `.enabled`. A missing `internal-plugins` folder is skipped. `-p:BuildPlugins=false` skips both. A GitHub release is built locally from the loader worktree (`ci/build-github-release.ps1`) and uploaded with `ci/publish-github-release.ps1`. The version comes from the nearest tag on main. The tracked plugins are built once against the published BepInEx dll and attached to the release. `internal-plugins` is not in the repository, so it is not built or published.
 
 ### Build the launcher
 
@@ -143,16 +143,13 @@ on the launcher itself.
 
 ### Deploy
 
-The same `bugtopia.dll` serves either loader (the build auto-deploys to whichever folders exist):
+The build auto-deploys `bugtopia.dll` when the destination exists:
 
-| Loader | Copy `bugtopia.dll` to |
-|--------|-------------------------|
-| MelonLoader | `<HeartopiaDir>/Mods/bugtopia.dll` |
-| BepInEx | `<HeartopiaDir>/BepInEx/plugins/bugtopia.dll` |
+Copy `bugtopia.dll` to `<HeartopiaDir>/BepInEx/plugins/bugtopia.dll`.
 
 ### Verify
 
-- Logs: `MelonLoader/Latest.log` or `BepInEx/LogOutput.log`
+- Logs: `BepInEx/LogOutput.log` and `%LocalLow%/Bugtopia/Logs/bugtopia.log`
 - In-game menu: **Insert** (default)
 - Config: `%LocalLow%/Bugtopia/Config.xml` (migrated automatically from legacy `%LocalLow%/HelperSettings/` on first run)
 
@@ -165,7 +162,7 @@ The same `bugtopia.dll` serves either loader (the build auto-deploys to whicheve
 ```
 IL2CPP (GameAssembly.dll)     ← Il2CppInterop stubs, IL2CPP native API
         ↓
-Interop (BepInEx/interop or MelonLoader/Il2CppAssemblies)  ← compile-time refs, FindLoadedType
+BepInEx/interop                                              ← compile-time refs, FindLoadedType
         ↓
 Embedded Mono (mono-2.0-bdwgc.dll, images EcsClient, XDT*)  ← AuraMono for many gameplay paths
 ```
@@ -396,7 +393,7 @@ Only files listed in `buddy/buddy.csproj` `<Compile Include="...">` ship. Adding
 4. **Pick access channel** — Event hook vs SendCommand vs Invoke vs AuraMono vs Mono `NativeDetour` (§7). Never a Harmony / IL2CPP `.text` patch (§1 hard rule).
 5. **Implement resolver** — reuse existing helpers; add shape check if short name collides.
 6. **Gate on readiness** — retry in `Update` after world load; separate managed vs AuraMono ready flags.
-7. **Build both loaders** — `build-all.bat`.
+7. **Build** — `build-all.bat` or `dotnet build buddy.csproj -c Release`.
 8. **Test in private town** — verify logs, no native crash (Mono generic/ref mistakes crash the process).
 9. **Update docs** — `DECOMPILED_SOURCE_MAP.md` matrix row + `FEATURES.md` if user-visible.
 
@@ -474,7 +471,6 @@ Fix it exactly like this:
 | `EntityUtil.GetEntity` for meteor parents | Prefer `Entities.GetEntity` |
 | Unbox `*Entity` fields as `uint` | Native crash (`mono_object_unbox`) |
 | Edit orphan `.cs` not in csproj | Won't ship |
-| Install MelonLoader + BepInEx together | Unsupported |
 | Commit `Directory.Build.props` | Machine-specific path |
 | Put a real profile path, username, host name or key file in a tracked file | Machine-specific and leaks personal data; use `%LocalLow%`, MSBuild props, repo-relative paths or `<user>@<game-pc>` placeholders (§9) |
 
